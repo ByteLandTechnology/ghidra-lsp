@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.0](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.8.1...v0.9.0) (2026-11-30)
+
+
+### Features
+
+* route VS Code actions via client middleware ([#47](https://github.com/ByteLandTechnology/ghidra-lsp/issues/47)) ([e09d882](https://github.com/ByteLandTechnology/ghidra-lsp/commit/e09d882b50927b752429398ddadcda742355df10))
+* **vscode:** add incremental webview updates and status regions ([#55](https://github.com/ByteLandTechnology/ghidra-lsp/issues/55)) ([5b23b47](https://github.com/ByteLandTechnology/ghidra-lsp/commit/5b23b47271d309b3187ba739091da4fda3a3fb40))
+
 ## [0.8.1](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.8.0...v0.8.1) (2026-11-27)
 
 
