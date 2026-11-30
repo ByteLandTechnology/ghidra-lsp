@@ -11,6 +11,7 @@ use tower_lsp_server::ls_types::Uri;
 
 use super::{OpenProgress, ProgramAnalysis, Server, job_error_text, job_id};
 use crate::backend::{McpBackend, list_all};
+use crate::diagnose::{self, Fix};
 use crate::document::{canonical_virtual_uri, matches_text};
 use crate::workbench;
 
@@ -47,6 +48,30 @@ fn copy_open_options(arg: &Value, parameters: &mut Map<String, Value>) -> Result
 }
 
 impl Server {
+  /// Applies a repair that the user approved and tells the client to restart the language client.
+  ///
+  /// A `setJavaHome` repair only stops the shared daemon, because the client stores the
+  /// `ghidraLsp.javaHome` setting and starts the next daemon with it.
+  async fn handle_apply_fix(arg: &Value, backend: &McpBackend) -> Result<Value> {
+    let fix: Fix = serde_json::from_value(arg.get("fix").cloned().context("fix is required")?)
+      .context("fix is not a known repair")?;
+    match &fix {
+      Fix::SetJavaHome { java_home } => {
+        ensure!(
+          std::path::Path::new(java_home).join("bin").is_dir(),
+          "java home has no bin directory: {java_home}"
+        );
+        backend.shutdown_daemon().await;
+        Ok(json!({"restartClient": true, "javaHome": java_home}))
+      }
+      Fix::RemoveConfigKey { table, key } => {
+        let path = diagnose::remove_config_key(table, key)?;
+        backend.reset().await;
+        Ok(json!({"restartClient": true, "configPath": path}))
+      }
+    }
+  }
+
   /// Dispatches binary lifecycle, policy-checked MCP, and rename management commands.
   pub(super) async fn execute_domain_command(
     &self,
@@ -59,6 +84,7 @@ impl Server {
         self.handle_begin_job(command, &arg, backend).await
       }
       "ghidra.pollOpenBinary" => self.handle_poll_open_binary(&arg, backend).await,
+      "ghidra.applyFix" => Self::handle_apply_fix(&arg, backend).await,
       "ghidra.openBinary" => self.handle_open_binary(&arg, backend).await,
       "ghidra.closeSession" => self.handle_close_session(&arg, backend).await,
       "ghidra.reanalyze" => self.handle_reanalyze(&arg, backend).await,
@@ -152,6 +178,7 @@ impl Server {
       phase: if opening { "opening" } else { "analysis" },
       job_id: job_id(&response),
       error: None,
+      diagnosis: None,
       detail: None,
       percentage: None,
       analyze_requested: opening && arg.get("analyze").and_then(Value::as_bool) == Some(true),
@@ -195,11 +222,13 @@ impl Server {
       match job.get("status").and_then(Value::as_str) {
         Some("completed") => {}
         Some("failed" | "cancelled") => {
+          let diagnosis =
+            diagnose::classify_open_failure(&progress.md5, &job_error_text(job)).await;
           progress.error = Some(format!(
             "Ghidra {} job did not complete: {}",
-            progress.phase,
-            job_error_text(job)
+            progress.phase, diagnosis.summary
           ));
+          progress.diagnosis = Some(diagnosis);
           let value = progress.value(token);
           self
             .open_jobs
