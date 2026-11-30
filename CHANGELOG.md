@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.0](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.9.0...v0.10.0) (2026-11-30)
+
+
+### Features
+
+* diagnose backend failures and add repair command ([c5ff0ce](https://github.com/ByteLandTechnology/ghidra-lsp/commit/c5ff0cee38c17d82886088b1066c466a9ca85eb1))
+* **vscode:** offer repairs for diagnosed failures ([b6626b9](https://github.com/ByteLandTechnology/ghidra-lsp/commit/b6626b911f9bf6b59d057f2ca08a8a3fd909c034))
+
 ## [0.9.0](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.8.1...v0.9.0) (2026-11-30)
 
 
