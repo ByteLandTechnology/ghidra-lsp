@@ -86,7 +86,7 @@ pub(super) fn canonical_key(address: &str, default_space: &str) -> String {
 }
 
 /// Extracts a readable type string from structured or plain JSON data-type values.
-pub(super) fn normalize_type_ref(value: &Value) -> String {
+pub(crate) fn normalize_type_ref(value: &Value) -> String {
   if let Some(s) = value.as_str() {
     return s.to_owned();
   }
