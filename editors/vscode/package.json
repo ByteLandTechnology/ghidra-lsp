@@ -2,7 +2,7 @@
   "name": "ghidra-lsp",
   "displayName": "Ghidra LSP",
   "description": "Live Ghidra decompilation, disassembly, graphs, and reverse engineering in VS Code",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "publisher": "byteland-app",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -1066,7 +1066,7 @@
     "jsonValidation": [
       {
         "fileMatch": [
-          "ghidra-type:/**/*"
+          "ghidra-type:/**/*.ghidra-type"
         ],
         "url": "./schemas/data-type.schema.json"
       }
@@ -1090,7 +1090,7 @@
             "filenamePattern": "ghidra-type:/**/*"
           }
         ],
-        "priority": "option"
+        "priority": "default"
       }
     ]
   },
