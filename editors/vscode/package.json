@@ -2,7 +2,7 @@
   "name": "ghidra-lsp",
   "displayName": "Ghidra LSP",
   "description": "Live Ghidra decompilation, disassembly, graphs, and reverse engineering in VS Code",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "publisher": "byteland-app",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -457,6 +457,11 @@
           "type": "string",
           "default": "ghidra-mcp",
           "description": "Path to ghidra-mcp. Leave at default to auto-resolve or install via npm."
+        },
+        "ghidraLsp.javaHome": {
+          "type": "string",
+          "default": "",
+          "description": "JDK home directory that ghidra-mcp uses as JAVA_HOME. Leave empty to use the environment. Ghidra 12 needs JDK 21 or newer. Restart the extension after changing settings."
         },
         "ghidraLsp.mcpArgs": {
           "type": "array",

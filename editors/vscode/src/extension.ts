@@ -14,6 +14,7 @@ import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-lan
 import { Call, GhidraMemory, VirtualDocument } from './memory';
 import { AnalysisTracker, isOpenSession, SessionsView } from './sessions';
 import { formatFriendlyError } from './error';
+import { DiagnosedError, Diagnosis, FailureHost, reportFailure } from './diagnosis';
 import { ReadonlyRenames } from './rename';
 import { DocumentLabels } from './labels';
 import { symbolName, setShowTemplateArguments, displayAddress } from './names';
@@ -45,7 +46,7 @@ interface FunctionInfo { name: string; demangled_name?: string; namespace?: stri
 /** Session summary item returned by `ghidra.sessions`. */
 interface SessionInfo { md5: string; status: string; fileName?: string; name?: string }
 /** Background binary open or analysis progress payload from `ghidra.analysisStatus`. */
-interface AnalysisOperation { token: string; md5: string; state: 'pending' | 'ready' | 'failed'; stage?: string; phase?: string; detail?: string; percentage?: number; error?: string; analyzed: boolean; analysisRunning: boolean }
+interface AnalysisOperation { token: string; md5: string; state: 'pending' | 'ready' | 'failed'; stage?: string; phase?: string; detail?: string; percentage?: number; error?: string; diagnosis?: Diagnosis; analyzed: boolean; analysisRunning: boolean }
 /** Start the `ghidra-lsp` language server and register all extension views and commands. */
 export async function activate(extension: vscode.ExtensionContext): Promise<void> {
     let renames: ReadonlyRenames;
@@ -96,6 +97,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
             initializationOptions: {
                 readonlyDocuments: true,
                 mcpCommand, mcpArgs: current.get('mcpArgs'),
+                javaHome: current.get<string>('javaHome') || null,
                 requestTimeoutMs: current.get('requestTimeoutMs'),
                 templateArguments: current.get('templateArguments'),
             },
@@ -252,9 +254,14 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         await context.activate(md5);
         updateStatus();
     };
+    const failureHost: FailureHost = {
+        call,
+        log,
+        restart: async () => { startup = resolveAndStart(); await startup; },
+    };
     const register = (name: string, action: (resource?: unknown, extra?: unknown) => Promise<void>): void => {
         extension.subscriptions.push(vscode.commands.registerCommand(`ghidraLsp.${name}`, async (resource?: unknown, extra?: unknown) => {
-            try { await action(resource, extra); } catch (error) { log(error); void vscode.window.showErrorMessage(formatFriendlyError(error)); }
+            try { await action(resource, extra); } catch (error) { log(error); void reportFailure(failureHost, error); }
         }));
     };
     let activeJobCounter = 0;
@@ -334,7 +341,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         }).catch(error => {
             log(error);
             sessionsView.refresh();
-            void vscode.window.showErrorMessage(`${title}: ${formatFriendlyError(error)}`);
+            void reportFailure(failureHost, error, `${title}: `);
         });
     }
 
@@ -344,7 +351,10 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
             await new Promise<void>(resolve => setTimeout(resolve, 500));
             operation = await call<AnalysisOperation>('ghidra.pollOpenBinary', { token: operation.token });
         }
-        if (operation.state === 'failed') { throw new Error(operation.error || 'Ghidra analysis failed'); }
+        if (operation.state === 'failed') {
+            const message = operation.error || 'Ghidra analysis failed';
+            throw operation.diagnosis ? new DiagnosedError(message, operation.diagnosis) : new Error(message);
+        }
         report(operation);
         return operation;
     }

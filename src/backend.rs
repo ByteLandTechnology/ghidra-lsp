@@ -10,14 +10,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::service::{Peer, RunningService};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{RoleClient, ServiceExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::{ChildStderr, Command};
 use tokio::sync::Mutex;
 
 /// Configuration for launching and communicating with the `ghidra-mcp` child process.
@@ -30,6 +31,8 @@ pub(crate) struct Config {
   pub(crate) mcp_args: Vec<String>,
   /// Request timeout in milliseconds, clamped between 100 ms and 300 s.
   pub(crate) request_timeout_ms: u64,
+  /// JDK home directory passed to `ghidra-mcp` as `JAVA_HOME`. An empty value means unset.
+  pub(crate) java_home: Option<String>,
 }
 
 impl Default for Config {
@@ -38,6 +41,7 @@ impl Default for Config {
       mcp_command: "ghidra-mcp".into(),
       mcp_args: Vec::new(),
       request_timeout_ms: 35_000,
+      java_home: None,
     }
   }
 }
@@ -104,14 +108,24 @@ impl McpBackend {
     let mut guard = self.client.lock().await;
     if guard.is_none() {
       let mut command = Command::new(&self.config.mcp_command);
-      command
-        .args(&self.config.mcp_args)
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true);
-      let transport = TokioChildProcess::new(command).context("start ghidra-mcp")?;
-      let service = tokio::time::timeout(deadline, ().serve(transport))
-        .await
-        .context("MCP handshake timed out")??;
+      command.args(&self.config.mcp_args).kill_on_drop(true);
+      if let Some(home) = self.config.java_home.as_deref().map(str::trim)
+        && !home.is_empty()
+      {
+        command.env("JAVA_HOME", home);
+      }
+      let (transport, stderr) = TokioChildProcess::builder(command)
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("start ghidra-mcp")?;
+      let stderr_tail = tokio::spawn(forward_stderr(stderr));
+      let service = match tokio::time::timeout(deadline, ().serve(transport)).await {
+        Ok(Ok(service)) => service,
+        Ok(Err(error)) => return Err(startup_error(error.into(), stderr_tail).await),
+        Err(_) => {
+          return Err(startup_error(anyhow!("MCP handshake timed out"), stderr_tail).await);
+        }
+      };
       let schema_supports_checkpoints = probe_checkpoint_create_support(&service, deadline).await;
       let id = self.next_id.fetch_add(1, Ordering::Relaxed);
       *guard = Some(ClientSession {
@@ -137,6 +151,21 @@ impl McpBackend {
     if guard.as_ref().is_some_and(|s| s.id == session_id) {
       *guard = None;
     }
+  }
+
+  /// Drops the active MCP client so that the next call starts a new `ghidra-mcp` process.
+  pub(crate) async fn reset(&self) {
+    *self.client.lock().await = None;
+  }
+
+  /// Stops the shared `ghidra-mcp` daemon so that the next one starts with the current environment.
+  ///
+  /// The daemon closes the connection while it stops, so this method ignores request errors.
+  pub(crate) async fn shutdown_daemon(&self) {
+    // The stop request ends with a closed connection on success; the result has no use.
+    let _ = self.call("daemon", "shutdown", None, json!({})).await;
+    self.reset().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
   }
 
   /// Checks whether the connected `ghidra-mcp` supports `.gpr` attachment and firmware flags.
@@ -281,6 +310,48 @@ impl McpBackend {
         )
       }
     }
+  }
+}
+
+/// Copies the standard error of the child process to our standard error.
+///
+/// Returns the last 4096 bytes of the text when the child closes the stream.
+async fn forward_stderr(stderr: Option<ChildStderr>) -> String {
+  let Some(stderr) = stderr else {
+    return String::new();
+  };
+  let mut lines = BufReader::new(stderr).lines();
+  let mut tail = String::new();
+  while let Ok(Some(line)) = lines.next_line().await {
+    eprintln!("{line}");
+    tail.push_str(&line);
+    tail.push('\n');
+    if tail.len() > 4096 {
+      let cut = tail.len() - 4096;
+      let boundary = (cut..tail.len())
+        .find(|index| tail.is_char_boundary(*index))
+        .unwrap_or(tail.len());
+      tail.drain(..boundary);
+    }
+  }
+  tail
+}
+
+/// Builds the error for a child process that failed before the MCP handshake finished.
+///
+/// The error holds a [`crate::diagnose::Diagnosis`] when the standard error text names a cause.
+async fn startup_error(
+  error: anyhow::Error,
+  stderr_tail: tokio::task::JoinHandle<String>,
+) -> anyhow::Error {
+  let tail = tokio::time::timeout(Duration::from_millis(500), stderr_tail)
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .unwrap_or_default();
+  match crate::diagnose::classify_startup(&tail) {
+    Some(diagnosis) => anyhow::Error::new(diagnosis),
+    None => error,
   }
 }
 

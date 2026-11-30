@@ -151,6 +151,7 @@ impl Server {
           if status == Some("completed") {
             entry.phase = "ready";
             entry.error = None;
+            entry.diagnosis = None;
           } else if let Some(reason) = &error {
             entry.error = Some(reason.clone());
           } else {
