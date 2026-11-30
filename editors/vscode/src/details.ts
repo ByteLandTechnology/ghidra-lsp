@@ -360,7 +360,7 @@ export class Details implements vscode.Disposable {
         if (action === 'refresh') { await this.navigate(item, state); return; }
         if (action === 'type' && value) {
             // Follow nested array/pointer types to the named base type without guessing among ambiguous names.
-            const base = value.replace(/\[[0-9]+\]/g, '').replace(/\*/g, '').trim();
+            const base = value.replace(/(?:\s*\(\*+\)(?:\[[0-9]+\])+|\s*\*|\[[0-9]+\])+$/, '').trim();
             // A category path is already an exact identity; open it without listing every type.
             if (base.startsWith('/')) { await vscode.commands.executeCommand('ghidraLsp.browseType', md5, base); return; }
             const result = await this.call<{ items: Data[] }>('ghidra.types', { md5 });
@@ -373,7 +373,8 @@ export class Details implements vscode.Disposable {
         if (action === 'decompile' && value) { await vscode.commands.executeCommand('ghidraLsp.browseFunction', md5, value); return; }
         const commands: Record<string, [string, unknown[]]> = {
             editType: ['editType', [md5, state.path]], deleteType: ['deleteType', [md5, state.path]],
-            applyType: ['applyType', [md5, state.path, value]], editSymbol: ['editSymbol', [md5, state.id]], editFunction: ['editFunction', [md5, state.entry]], editVariables: ['editVariables', [md5, state.entry]], comment: ['editComment', [md5, value]],
+            applyType: ['applyType', [md5, state.path, value]], editSymbol: ['editSymbol', [md5, state.id]], editFunction: ['editFunction', [md5, state.entry]], editVariables: ['editVariables', [md5, state.entry]],
+            comment: ['editComment', [{ md5, address: value, ...(state.kind === 'function' ? { entry: state.entry } : {}), preferForm: true }]],
         };
         const command = commands[action]; if (command) { await vscode.commands.executeCommand(`ghidraLsp.${command[0]}`, ...command[1]); }
     }
