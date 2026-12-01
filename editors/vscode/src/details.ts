@@ -41,7 +41,7 @@ const pendingTitle = (state: PanelState): string => state.name || (state.path ? 
 /** Type links read as the type's name; a non-root category follows in muted text and the full path stays in the tooltip and link value. */
 function linkedType(value: unknown, home = ''): string {
     const full = reference(value);
-    const suffix = /(?:\s*\*|\[[0-9]+\])+$/.exec(full)?.[0] ?? '';
+    const suffix = /(?:\s*\(\*+\)(?:\[[0-9]+\])+|\s*\*|\[[0-9]+\])+$/.exec(full)?.[0] ?? '';
     const base = full.slice(0, full.length - suffix.length);
     const slash = base.lastIndexOf('/');
     const name = slash >= 0 ? base.slice(slash + 1) : base, category = slash > 0 ? base.slice(0, slash) : '';
@@ -360,7 +360,7 @@ export class Details implements vscode.Disposable {
         if (action === 'refresh') { await this.navigate(item, state); return; }
         if (action === 'type' && value) {
             // Follow nested array/pointer types to the named base type without guessing among ambiguous names.
-            const base = value.replace(/\[[0-9]+\]/g, '').replace(/\*/g, '').trim();
+            const base = value.replace(/(?:\s*\(\*+\)(?:\[[0-9]+\])+|\s*\*|\[[0-9]+\])+$/, '').trim();
             // A category path is already an exact identity; open it without listing every type.
             if (base.startsWith('/')) { await vscode.commands.executeCommand('ghidraLsp.browseType', md5, base); return; }
             const result = await this.call<{ items: Data[] }>('ghidra.types', { md5 });
