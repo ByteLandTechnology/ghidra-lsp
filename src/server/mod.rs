@@ -83,6 +83,7 @@ const COMMANDS: &[&str] = &[
   "ghidra.typeAtPosition",
   "ghidra.binaryInterface",
   "ghidra.closeSession",
+  "ghidra.deleteSession",
   "ghidra.checkpoints",
   "ghidra.createCheckpoint",
   "ghidra.restoreCheckpoint",

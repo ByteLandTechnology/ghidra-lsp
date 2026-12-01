@@ -158,6 +158,10 @@
         "title": "Ghidra: Reopen Session"
       },
       {
+        "command": "ghidraLsp.deleteSession",
+        "title": "Ghidra: Delete Session"
+      },
+      {
         "command": "ghidraLsp.refreshSessions",
         "title": "Ghidra: Refresh Sessions",
         "icon": "$(refresh)"
@@ -962,6 +966,11 @@
           "command": "ghidraLsp.closeSession",
           "when": "viewItem == ghidra.session || viewItem == ghidra.activeSession || viewItem == ghidra.sessionTask || viewItem == ghidra.activeSessionTask",
           "group": "ghidra@2"
+        },
+        {
+          "command": "ghidraLsp.deleteSession",
+          "when": "viewItem == ghidra.session || viewItem == ghidra.activeSession || viewItem == ghidra.recentItem",
+          "group": "ghidra@3"
         },
         {
           "command": "ghidraLsp.cancelAnalysis",

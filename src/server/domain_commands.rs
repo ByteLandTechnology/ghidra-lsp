@@ -86,7 +86,8 @@ impl Server {
       "ghidra.pollOpenBinary" => self.handle_poll_open_binary(&arg, backend).await,
       "ghidra.applyFix" => Self::handle_apply_fix(&arg, backend).await,
       "ghidra.openBinary" => self.handle_open_binary(&arg, backend).await,
-      "ghidra.closeSession" => self.handle_close_session(&arg, backend).await,
+      "ghidra.closeSession" => self.end_session(&arg, backend, "close").await,
+      "ghidra.deleteSession" => self.end_session(&arg, backend, "delete").await,
       "ghidra.reanalyze" => self.handle_reanalyze(&arg, backend).await,
       "ghidra.cancelJob" => bail!(
         "The installed ghidra-mcp exposes job.get and job.wait, but no job.cancel operation. Closing a progress view does not cancel Ghidra analysis"
@@ -396,27 +397,32 @@ impl Server {
     Ok(json!({"md5": md5, "analyzed": analysis.analyzed, "analysisRunning": analysis.running}))
   }
 
-  /// Closes a clean program session and clears cached engine state for that session.
-  async fn handle_close_session(&self, arg: &Value, backend: &McpBackend) -> Result<Value> {
+  /// Ends a clean program session with the backend `close` or `delete` operation and clears
+  /// cached engine state for that session. `delete` also removes the project and checkpoints.
+  async fn end_session(&self, arg: &Value, backend: &McpBackend, operation: &str) -> Result<Value> {
     let md5 = self.scoped_md5(arg)?;
     let session_guard = self.engine.lock_session(&md5).await;
     {
       let state = self.engine.read_state();
       ensure!(
         !state.pending.contains_key(&md5),
-        "Save or discard this program's pending rename before closing it"
+        "Save or discard this program's pending rename before closing or deleting it"
       );
       ensure!(
         !state.docs.values().any(|d| d.md5 == md5 && !d.clean()),
-        "Discard this program's unsaved edits before closing it"
+        "Discard this program's unsaved edits before closing or deleting it"
       );
     }
     let result = backend
       .call(
         "session",
-        "close",
+        operation,
         Some(&md5),
-        json!({"force": arg.get("force").and_then(Value::as_bool).unwrap_or(false)}),
+        if operation == "close" {
+          json!({"force": arg.get("force").and_then(Value::as_bool).unwrap_or(false)})
+        } else {
+          json!({})
+        },
       )
       .await?;
     self.engine.forget_session(&md5);
@@ -429,7 +435,8 @@ impl Server {
       .values_mut()
       .filter(|p| p.md5 == md5 && p.phase != "ready")
     {
-      progress.error = Some("The program was closed while its operation was pending".into());
+      progress.error =
+        Some("The program was closed or deleted while its operation was pending".into());
     }
     self.changed(&md5).await;
     Ok(result)

@@ -12,7 +12,8 @@ import { EditingUI } from './editing';
 import { Workbench } from './workbench';
 import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
 import { Call, GhidraMemory, VirtualDocument } from './memory';
-import { AnalysisTracker, isOpenSession, SessionsView } from './sessions';
+import { deleteSession } from './session-delete';
+import { AnalysisTracker, isOpenSession, SessionNode, SessionsView } from './sessions';
 import { formatFriendlyError } from './error';
 import { DiagnosedError, Diagnosis, FailureHost, reportFailure } from './diagnosis';
 import { ReadonlyRenames } from './rename';
@@ -422,12 +423,14 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         })), { placeHolder: 'Select a ready Ghidra session' });
         if (choice) { await context.activate(choice.md5, choice.label); await browser.open(choice.md5, choice.label); }
     });
+    // Tree views can pass the selected session node to title actions; it is not an open target.
+    const openTarget = (resource: unknown): unknown => resource instanceof SessionNode ? undefined : resource;
     register('openBinary', async (resource, extra) => {
-        const resolved = await resolveOpenInput(resource, extra, false);
+        const resolved = await resolveOpenInput(openTarget(resource), extra, false);
         if (resolved) { await openProgram(resolved.target, resolved.name, resolved.originalPath, resolved.interactive); }
     });
     register('openBinaryWithOptions', async (resource, extra) => {
-        const resolved = await resolveOpenInput(resource, extra, true);
+        const resolved = await resolveOpenInput(openTarget(resource), extra, true);
         if (resolved) { await openProgram(resolved.target, resolved.name, resolved.originalPath, true); }
     });
     register('openRecent', async resource => {
@@ -479,7 +482,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         finally { await renames.refresh(md5); }
         await browser.refresh(md5);
     });
-    register('closeSession', async resource => {
+    register('closeSession', async (resource, extra) => {
         const md5 = context.require(resource);
         await renames.assertClean(md5);
         await typeFiles.closeEditors(md5);
@@ -504,7 +507,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
                 if (tabs.length && !await vscode.window.tabGroups.close(tabs)) { throw new Error('Closing the program was cancelled; its analysis session is still open'); }
             }
             await settleRequests(md5);
-            await call('ghidra.closeSession', { md5 });
+            await call(extra === 'delete' ? 'ghidra.deleteSession' : 'ghidra.closeSession', { md5 });
             memory.close(md5);
             references.close(md5);
             stringFiles.close(md5);
@@ -561,6 +564,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         await browser.open(md5, label);
         sessionsView.refresh();
     });
+    register('deleteSession', resource => deleteSession({ call, context, sessionsView }, resource));
     register('openRecentItem', async resource => {
         let md5: string | undefined;
         if (typeof resource === 'string') {
