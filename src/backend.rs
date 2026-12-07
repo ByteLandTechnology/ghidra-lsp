@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::model::{CallToolRequestParams, CallToolResult, Tool};
 use rmcp::service::{Peer, RunningService};
 use rmcp::transport::TokioChildProcess;
 use rmcp::{RoleClient, ServiceExt};
@@ -57,6 +57,15 @@ enum SessionOpenSupport {
   Unknown,
 }
 
+/// Optional operation capabilities advertised by the child `ghidra-mcp` tool schemas.
+#[derive(Clone, Copy, Debug)]
+struct ToolCapabilities {
+  /// True unless `ghidra_session` publishes an operation enum without `checkpoint.create`.
+  checkpoint_create: bool,
+  /// True unless `ghidra_batch` publishes an operation enum without `query`.
+  batch_query: bool,
+}
+
 /// Active MCP client session paired with a monotonic identifier.
 struct ClientSession {
   /// Session identifier used to invalidate only the failed connection.
@@ -67,6 +76,10 @@ struct ClientSession {
   schema_supports_checkpoints: bool,
   /// Whether `checkpoint.create` is active for pre-edit checkpoints on this connection.
   checkpoint_create_supported: Arc<AtomicBool>,
+  /// Whether the child `ghidra-mcp` tool schema advertises `batch.query`.
+  schema_supports_batch_query: bool,
+  /// Whether `batch.query` is active for read-only batches on this connection.
+  batch_query_supported: Arc<AtomicBool>,
   /// Cached `session.open` parameter check result for this child process.
   session_open_support: Option<SessionOpenSupport>,
 }
@@ -79,8 +92,24 @@ struct SessionHandle {
   peer: Peer<RoleClient>,
   /// Shared flag for `checkpoint.create` support on this connection.
   checkpoint_create_supported: Arc<AtomicBool>,
+  /// Shared flag for `batch.query` support on this connection.
+  batch_query_supported: Arc<AtomicBool>,
   /// Cached `session.open` parameter check result for this child process.
   session_open_support: Option<SessionOpenSupport>,
+}
+
+/// Parameters for one MCP domain tool call on [`McpBackend`].
+struct ToolCall<'a> {
+  /// Target domain name after the `ghidra_` tool prefix.
+  domain: &'a str,
+  /// Operation name inside `domain`.
+  operation: &'a str,
+  /// Optional 32-character lowercase session MD5 hash.
+  md5: Option<&'a str>,
+  /// Operation parameter object.
+  params: Value,
+  /// True when a timeout can fail cleanly without an uncertain-write warning.
+  read_only: bool,
 }
 
 /// Concrete MCP stdio transport client managing a lazy child `ghidra-mcp` process.
@@ -126,13 +155,15 @@ impl McpBackend {
           return Err(startup_error(anyhow!("MCP handshake timed out"), stderr_tail).await);
         }
       };
-      let schema_supports_checkpoints = probe_checkpoint_create_support(&service, deadline).await;
+      let capabilities = probe_tool_capabilities(&service, deadline).await;
       let id = self.next_id.fetch_add(1, Ordering::Relaxed);
       *guard = Some(ClientSession {
         id,
         service,
-        schema_supports_checkpoints,
-        checkpoint_create_supported: Arc::new(AtomicBool::new(schema_supports_checkpoints)),
+        schema_supports_checkpoints: capabilities.checkpoint_create,
+        checkpoint_create_supported: Arc::new(AtomicBool::new(capabilities.checkpoint_create)),
+        schema_supports_batch_query: capabilities.batch_query,
+        batch_query_supported: Arc::new(AtomicBool::new(capabilities.batch_query)),
         session_open_support: None,
       });
     }
@@ -141,6 +172,7 @@ impl McpBackend {
       id: session.id,
       peer: session.service.peer().clone(),
       checkpoint_create_supported: Arc::clone(&session.checkpoint_create_supported),
+      batch_query_supported: Arc::clone(&session.batch_query_supported),
       session_open_support: session.session_open_support,
     })
   }
@@ -231,6 +263,50 @@ impl McpBackend {
     }
   }
 
+  /// Updates the cached `batch.query` capability flag when `session_id` is still active.
+  async fn set_batch_query_supported(&self, session_id: u64, supported: bool) {
+    let guard = self.client.lock().await;
+    if let Some(session) = guard.as_ref().filter(|s| s.id == session_id)
+      && (!supported || session.schema_supports_batch_query)
+    {
+      session
+        .batch_query_supported
+        .store(supported, Ordering::Relaxed);
+    }
+  }
+
+  /// Executes a read-only batch via `batch.query`, falling back to `batch.execute` when needed.
+  pub(crate) async fn batch_query(&self, md5: Option<&str>, params: Value) -> Result<Value> {
+    let deadline = Duration::from_millis(self.config.request_timeout_ms.clamp(100, 300_000));
+    let handle = self.ensure_client(deadline).await?;
+    if handle.batch_query_supported.load(Ordering::Relaxed) {
+      let query_call = ToolCall {
+        domain: "batch",
+        operation: "query",
+        md5,
+        params: params.clone(),
+        read_only: true,
+      };
+      match self.call_tool(query_call).await {
+        Ok(value) => return Ok(value),
+        Err(error) if mcp_unsupported_batch_query(&error) => {
+          self.set_batch_query_supported(handle.id, false).await;
+        }
+        Err(error) if bridge_unsupported_batch_query(&error) => {}
+        Err(error) => return Err(error),
+      }
+    }
+    self
+      .call_tool(ToolCall {
+        domain: "batch",
+        operation: "execute",
+        md5,
+        params,
+        read_only: true,
+      })
+      .await
+  }
+
   /// Invokes `ghidra_<domain>` with `operation`, optional `md5`, and JSON `params`.
   pub(crate) async fn call(
     &self,
@@ -239,6 +315,26 @@ impl McpBackend {
     md5: Option<&str>,
     params: Value,
   ) -> Result<Value> {
+    self
+      .call_tool(ToolCall {
+        domain,
+        operation,
+        md5,
+        params,
+        read_only: is_read_only_operation(domain, operation),
+      })
+      .await
+  }
+
+  /// Sends one MCP domain tool call and classifies timeouts with `call.read_only`.
+  async fn call_tool(&self, call: ToolCall<'_>) -> Result<Value> {
+    let ToolCall {
+      domain,
+      operation,
+      md5,
+      params,
+      read_only,
+    } = call;
     let scan_ms = params
       .pointer("/scan/timeout_ms")
       .and_then(Value::as_u64)
@@ -302,7 +398,7 @@ impl McpBackend {
       }
       Err(_) => {
         self.invalidate(session_id).await;
-        if is_read_only_operation(domain, operation) {
+        if read_only {
           bail!("MCP {domain}.{operation} timed out");
         }
         bail!(
@@ -382,21 +478,29 @@ fn classify_session_open_help(result: &CallToolResult) -> SessionOpenSupport {
   }
 }
 
-/// Returns false only when `tools/list` explicitly omits `checkpoint.create` from `ghidra_session`.
-async fn probe_checkpoint_create_support(
+/// Probes `tools/list` once to detect optional `checkpoint.create` and `batch.query` operations.
+async fn probe_tool_capabilities(
   service: &RunningService<RoleClient, ()>,
   deadline: Duration,
-) -> bool {
+) -> ToolCapabilities {
   let Ok(Ok(tools)) = tokio::time::timeout(deadline, service.peer().list_all_tools()).await else {
+    return ToolCapabilities {
+      checkpoint_create: true,
+      batch_query: true,
+    };
+  };
+  ToolCapabilities {
+    checkpoint_create: tool_supports_operation(&tools, "ghidra_session", "checkpoint.create"),
+    batch_query: tool_supports_operation(&tools, "ghidra_batch", "query"),
+  }
+}
+
+/// Returns false only when `tool_name` publishes a non-empty operation enum without `operation`.
+fn tool_supports_operation(tools: &[Tool], tool_name: &str, operation: &str) -> bool {
+  let Some(tool) = tools.iter().find(|item| item.name.as_ref() == tool_name) else {
     return true;
   };
-  let Some(session_tool) = tools
-    .iter()
-    .find(|tool| tool.name.as_ref() == "ghidra_session")
-  else {
-    return true;
-  };
-  let schema = Value::Object(session_tool.input_schema.as_ref().clone());
+  let schema = Value::Object(tool.input_schema.as_ref().clone());
   let Some(operations) = schema
     .pointer("/properties/operation/enum")
     .and_then(Value::as_array)
@@ -406,7 +510,55 @@ async fn probe_checkpoint_create_support(
   };
   operations
     .iter()
-    .any(|item| item.as_str() == Some("checkpoint.create"))
+    .any(|item| item.as_str() == Some(operation))
+}
+
+/// Returns true when `error` shows that `ghidra-mcp` rejected `query` on `ghidra_batch`.
+fn mcp_unsupported_batch_query(error: &anyhow::Error) -> bool {
+  let full = format!("{error:#}").to_ascii_lowercase();
+  let detail = full
+    .strip_prefix("mcp batch.query:")
+    .map(str::trim)
+    .unwrap_or(&full);
+  if detail.contains("batch structure validation failed") {
+    return false;
+  }
+  let op_error = [
+    "unknown operation",
+    "unknown variant",
+    "unsupported operation",
+    "unrecognized operation",
+    "invalid operation",
+  ]
+  .iter()
+  .any(|phrase| detail.contains(phrase));
+  let schema_enum = detail.contains("operation")
+    && ["not allowed", "not one of", "enum"]
+      .iter()
+      .any(|phrase| detail.contains(phrase));
+  detail.contains("query") && (op_error || schema_enum)
+}
+
+/// Returns true when `error` shows that a session's `ghidra-bridge` lacks `batch.query`.
+fn bridge_unsupported_batch_query(error: &anyhow::Error) -> bool {
+  let full = format!("{error:#}").to_ascii_lowercase();
+  let detail = full
+    .strip_prefix("mcp batch.query:")
+    .map(str::trim)
+    .unwrap_or(&full);
+  if detail.contains("batch structure validation failed") {
+    return false;
+  }
+  (detail.contains("batch.query") || detail.contains("query"))
+    && [
+      "no such method",
+      "no such operation",
+      "method not found",
+      "unknown method",
+      "unknown_method",
+    ]
+    .iter()
+    .any(|phrase| detail.contains(phrase))
 }
 
 /// Returns true when `(domain, operation)` is known to be read-only.

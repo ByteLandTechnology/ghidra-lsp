@@ -76,9 +76,7 @@ pub(crate) async fn get_or_load_meta(
     ]
   });
 
-  let batch_res = backend
-    .call("batch", "query", Some(&md5_lower), batch_params)
-    .await?;
+  let batch_res = backend.batch_query(Some(&md5_lower), batch_params).await?;
   let items_map = extract_batch_items(&batch_res);
 
   let program = items_map

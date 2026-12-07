@@ -389,11 +389,10 @@ pub(crate) async fn query(backend: &McpBackend, md5: Option<&str>, arg: &Value) 
     !all || verb == "list",
     "all is only valid for list operations"
   );
-  let (domain, operation) = if resource == "batch" {
-    ("batch", "query".to_owned())
-  } else {
-    mcp_operation(domain, operation)
-  };
+  if resource == "batch" {
+    return backend.batch_query(md5, params).await;
+  }
+  let (domain, operation) = mcp_operation(domain, operation);
   if all && session_required(domain, &operation) {
     let options = ListOptions {
       initial: None,

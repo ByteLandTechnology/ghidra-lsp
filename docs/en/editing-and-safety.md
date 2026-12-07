@@ -59,9 +59,9 @@ When saving through `ghidra.saveFunctionPrototype` or `ghidra.saveVariables`, th
 
 ## Write-timeout state-read recovery
 
-`McpBackend::call` (`src/backend.rs`) classifies every MCP call using `is_read_only_operation`:
+`McpBackend::call` and `McpBackend::batch_query` (`src/backend.rs`) separate read-only calls from write calls:
 
-- **Read-only timeouts** (`batch.query`, plus `get`, `list`, `read`, `wait`, `resolve`, `status`, `inspect`, `capabilities`, `describe`, and `search` outside `batch`) drop the transport session and fail cleanly so retrying is safe.
+- **Read-only timeouts** (`batch.query`, read-only `batch.execute` fallbacks, plus `get`, `list`, `read`, `wait`, `resolve`, `status`, `inspect`, `capabilities`, `describe`, and `search` outside `batch`) drop the transport session and fail cleanly so retrying is safe.
 - **Write and `batch.execute` timeouts** drop the transport session and raise `"MCP <domain>.<operation> timed out; a write may have completed. Refresh before retrying."`
 
 Recovery behavior across subsystems:

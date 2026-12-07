@@ -32,6 +32,8 @@
 
 ### 書き込みタイムアウト時の安全ガード
 
+`McpBackend`（`src/backend.rs`）は読み取り専用呼び出し（`batch.query` および読み取り専用の `batch.execute` フォールバック、ならびに `batch` 以外の `get`、`list`、`read`、`wait`、`resolve`、`status`、`inspect`、`capabilities`、`describe`、`search`）と書き込み呼び出し（変更用の `batch.execute` を含む）を明確に区別します。読み取りタイムアウト時はトランスポートセッションを破棄して安全に再試行できるエラーを返し、書き込みまたは `batch.execute` タイムアウト時はセッションを破棄したうえで `"MCP <domain>.<operation> timed out; a write may have completed. Refresh before retrying."` を返します。
+
 リネームパッチ送信直前に、サーバーは `pending.patched = true` を記録します（`src/engine/rename.rs`）。もしバックエンド呼び出しがタイムアウトした場合、`patched` は `true` のまま維持され、再試行前に必ずバックエンドの実際の状態を読み直します（`resolve_rename_target`）。
 
 - バックエンド側で**すでに新しい名前に変わっていた場合**: 二重パッチを避け、そのまま `program.save` による永続化と画面更新のみを完了させます。
