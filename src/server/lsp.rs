@@ -33,7 +33,7 @@ use tower_lsp_server::ls_types::{
 };
 use tower_lsp_server::{LanguageServer, jsonrpc};
 
-use super::{COMMANDS, Server, rpc};
+use super::{COMMANDS, Server, command_error, rpc};
 use crate::backend::{Config, McpBackend};
 use crate::document::{SHOW_TEMPLATE_ARGUMENTS, canonical_virtual_uri, matches_text, offset};
 use crate::engine::ClientBuffer;
@@ -170,7 +170,7 @@ impl LanguageServer for Server {
     if let Some(progress) = progress {
       progress.finish().await;
     }
-    result.map(Some).map_err(rpc)
+    result.map(Some).map_err(command_error)
   }
 
   async fn did_open(&self, params: DidOpenTextDocumentParams) {

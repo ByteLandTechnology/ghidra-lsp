@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.11.0](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.10.0...v0.11.0) (2026-12-01)
+
+
+### Features
+
+* add session delete and fix open binary action ([575e130](https://github.com/ByteLandTechnology/ghidra-lsp/commit/575e130028175d80863e7e560022540b328acd7c))
+
+## [0.10.0](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.9.0...v0.10.0) (2026-11-30)
+
+
+### Features
+
+* diagnose backend failures and add repair command ([c5ff0ce](https://github.com/ByteLandTechnology/ghidra-lsp/commit/c5ff0cee38c17d82886088b1066c466a9ca85eb1))
+* **vscode:** offer repairs for diagnosed failures ([b6626b9](https://github.com/ByteLandTechnology/ghidra-lsp/commit/b6626b911f9bf6b59d057f2ca08a8a3fd909c034))
+
+## [0.9.0](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.8.1...v0.9.0) (2026-11-30)
+
+
+### Features
+
+* route VS Code actions via client middleware ([#47](https://github.com/ByteLandTechnology/ghidra-lsp/issues/47)) ([e09d882](https://github.com/ByteLandTechnology/ghidra-lsp/commit/e09d882b50927b752429398ddadcda742355df10))
+* **vscode:** add incremental webview updates and status regions ([#55](https://github.com/ByteLandTechnology/ghidra-lsp/issues/55)) ([5b23b47](https://github.com/ByteLandTechnology/ghidra-lsp/commit/5b23b47271d309b3187ba739091da4fda3a3fb40))
+
 ## [0.8.1](https://github.com/ByteLandTechnology/ghidra-lsp/compare/v0.8.0...v0.8.1) (2026-11-27)
 
 

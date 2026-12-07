@@ -53,6 +53,7 @@
 | `ghidra.beginReanalyze` | `{"md5?", "analyzers?"}` | 启动异步重分析作业并返回轮询 `token` |
 | `ghidra.reanalyze` | `{"md5?", "analyzers?", "wait?"}` | 触发重分析，可选等待完成（默认 `true`）、持久化并刷新打开文档 |
 | `ghidra.closeSession` | `{"md5?", "force?"}` | 关闭干净的会话（拒绝存在待决重命名或未保存改动的会话）并清理缓存 |
+| `ghidra.deleteSession` | `{"md5?"}` | 删除干净的会话及其项目、检查点和日志，并清理缓存 |
 | `ghidra.checkpoints` | `{"md5?"}` | 按最新到最旧顺序出会话已保存的项目检查点（`items`、`maxPerBinary`） |
 | `ghidra.createCheckpoint` | `{"md5?", "name?"}` | 保存干净程序会话并创建命名或未命名项目检查点 |
 | `ghidra.restoreCheckpoint` | `{"md5?", "id?", "name?"}` | 不保存强制停止 Ghidra、原子恢复指定或最新检查点、重新启动会话并刷新全部已打开视图 |
