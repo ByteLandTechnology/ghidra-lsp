@@ -285,7 +285,7 @@ impl McpBackend {
                   if let Ok(v) = serde_json::from_str::<Value>(&t.text) {
                     format_error_value(&v).unwrap_or_else(|| t.text.clone())
                   } else {
-                    t.text.clone()
+                    format_unsupported_feature(&t.text).unwrap_or_else(|| t.text.clone())
                   }
                 })
               })
@@ -444,21 +444,35 @@ fn is_binary_target(target: &str) -> bool {
   target == "path" || (target.len() >= 16 && target.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
-/// Returns true when `reason` reports an operation or patch field absent from an older backend.
+/// Returns true when `reason` reports an operation or parameter absent from an older backend.
 fn is_unsupported_backend_feature(reason: &str) -> bool {
   reason.starts_with("unknown operation of ghidra_")
     || reason.starts_with("No such method: ")
     || reason.starts_with("No such operation: ")
+    || reason.contains("does not accept parameter `clear_existing`")
+    || reason.contains("does not accept parameter `disassemble`")
     || matches!(
       reason,
-      "/patch/clear_existing is not allowed" | "/patch/disassemble is not allowed"
+      "/clear_existing is not allowed"
+        | "/disassemble is not allowed"
+        | "/patch/clear_existing is not allowed"
+        | "/patch/disassemble is not allowed"
     )
+}
+
+/// Formats `detail` as an upgrade message when it names an unsupported backend feature.
+fn format_unsupported_feature(detail: &str) -> Option<String> {
+  is_unsupported_backend_feature(detail).then(|| {
+    format!(
+      "The installed ghidra-mcp backend does not support this operation ({detail}). Update ghidra-mcp and restart the language server."
+    )
+  })
 }
 
 /// Extracts a human-readable error message from a structured MCP response value.
 pub(crate) fn format_error_value(val: &Value) -> Option<String> {
   match val {
-    Value::String(s) => Some(s.clone()),
+    Value::String(s) => Some(format_unsupported_feature(s).unwrap_or_else(|| s.clone())),
     Value::Object(map) => {
       if let Some(resp) = map.get("response")
         && let Some(err) = resp.get("error").filter(|v| !v.is_null())
@@ -507,12 +521,7 @@ pub(crate) fn format_error_value(val: &Value) -> Option<String> {
       }
 
       if let Some(msg) = map.get("message").and_then(Value::as_str) {
-        if is_unsupported_backend_feature(msg) {
-          return Some(format!(
-            "The installed ghidra-mcp backend does not support this operation ({msg}). Update ghidra-mcp and restart the language server."
-          ));
-        }
-        return Some(msg.to_owned());
+        return Some(format_unsupported_feature(msg).unwrap_or_else(|| msg.to_owned()));
       }
 
       None

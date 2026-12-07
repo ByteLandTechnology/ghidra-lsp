@@ -155,6 +155,10 @@ local function notify_patch_error(prefix, err)
     local text = tostring(err or 'unknown error')
     if text:find('does not support this operation', 1, true)
         or text:find('unknown operation of ghidra_', 1, true)
+        or text:find('does not accept parameter `clear_existing`', 1, true)
+        or text:find('does not accept parameter `disassemble`', 1, true)
+        or text:find('/clear_existing is not allowed', 1, true)
+        or text:find('/disassemble is not allowed', 1, true)
         or text:find('/patch/clear_existing is not allowed', 1, true)
         or text:find('/patch/disassemble is not allowed', 1, true)
     then
@@ -292,19 +296,19 @@ function M.patch_bytes(arg)
     local disp = format.display_address(target.address)
 
     local function run_write(hex, length, clear_existing, disassemble)
-        local patch = {
-            bytes = { encoding = 'hex', data = hex, length = length },
+        local params = {
+            selector = { address = target.address },
+            patch = {
+                bytes = { encoding = 'hex', data = hex, length = length },
+            },
         }
-        if clear_existing == true then patch.clear_existing = true end
-        if disassemble == true then patch.disassemble = true end
+        if clear_existing == true then params.clear_existing = true end
+        if disassemble == true then params.disassemble = true end
         local ok, res = pcall(client.exec_sync, 'ghidra.mutate', {
             md5 = target.md5,
             domain = 'memory',
             operation = 'write',
-            params = {
-                selector = { address = target.address },
-                patch = patch,
-            },
+            params = params,
         })
         if not ok then
             notify_patch_error('Byte write failed', res)

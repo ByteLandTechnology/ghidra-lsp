@@ -318,17 +318,17 @@ export class PatchingUI implements vscode.Disposable {
         });
         if (!mode) { return; }
 
-        const patch: Data = { bytes: { encoding: 'hex', data: hex, length } };
-        if (mode.clearExisting) { patch.clear_existing = true; }
-        if (mode.disassemble) { patch.disassemble = true; }
+        const params: Data = {
+            selector: { address: target.address },
+            patch: { bytes: { encoding: 'hex', data: hex, length } },
+        };
+        if (mode.clearExisting) { params.clear_existing = true; }
+        if (mode.disassemble) { params.disassemble = true; }
         await this.call<Data>('ghidra.mutate', {
             md5: target.md5,
             domain: 'memory',
             operation: 'write',
-            params: {
-                selector: { address: target.address },
-                patch,
-            },
+            params,
         });
         await this.refreshAll(target.md5);
         vscode.window.setStatusBarMessage(`Patched ${length} byte(s) at ${plainAddress(target.address)}`, 5000);
