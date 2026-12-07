@@ -1,6 +1,6 @@
 # LSP Protocol and Development Guide
 
-This reference documents every Language Server Protocol (LSP) capability exposed by `ghidra-lsp`, the complete catalog of 45 `workspace/executeCommand` methods, repository module layout, and `AGENTS.md` compliance rules.
+This reference documents every Language Server Protocol (LSP) capability exposed by `ghidra-lsp`, the complete catalog of 49 `workspace/executeCommand` methods, repository module layout, and `AGENTS.md` compliance rules.
 
 ## LSP capability matrix
 
@@ -29,13 +29,13 @@ Declared in `Server::initialize` (`src/server/lsp.rs`):
 | `codeLensProvider` | `resolveProvider: false` | Emits function header lenses for `Listing`, `Call Graph`, `Control Flow`, `Callers`, `Callees`, and `References` |
 | `foldingRangeProvider` | `true` | Computes comment block (`//`, `/* ... */`) and brace `{ ... }` folding ranges |
 | `documentLinkProvider` | `resolveProvider: false` | Links inline `ghidra://` URIs, `ram:<hex>` addresses, and `0x<hex>` literals to `ghidra://` targets |
-| `executeCommandProvider` | 45 commands | Exposes session, analysis, window, mutation, and rename commands listed below |
+| `executeCommandProvider` | 49 commands | Exposes session, checkpoint, analysis, window, mutation, and rename commands listed below |
 
 Custom server notification: `ghidra/changed` (`{"md5": "<32-hex>"}`) notifies clients when cached views or backend analysis state change.
 
 ## `workspace/executeCommand` catalog
 
-All 45 commands declared in `COMMANDS` (`src/server/mod.rs`) and dispatched across `commands.rs`, `domain_commands.rs`, `edit_commands.rs`, and `view_commands.rs`:
+All 49 commands declared in `COMMANDS` (`src/server/mod.rs`) and dispatched across `commands.rs`, `checkpoint_commands.rs`, `domain_commands.rs`, `edit_commands.rs`, and `view_commands.rs`:
 
 ### Sessions, binaries, and analysis
 
@@ -43,12 +43,17 @@ All 45 commands declared in `COMMANDS` (`src/server/mod.rs`) and dispatched acro
 | --- | --- | --- |
 | `ghidra.sessions` | `{}` | List all known `ghidra-mcp` sessions |
 | `ghidra.selectSession` | `{"md5"}` | Verify session is `ready` and set it active |
-| `ghidra.openBinary` | `{"path" \| "md5", "analyze?"}` | Synchronously open binary or saved MD5, optionally run analysis, wait up to 10 minutes |
-| `ghidra.beginOpenBinary` | `{"path" \| "md5", "analyze?"}` | Start async open job and return polling `token` |
+| `ghidra.openBinary` | `{"path" \| "md5", "analyze?", "programName?", "processor?", "compilerSpec?", "loader?", "baseAddress?", "reimport?"}` | Synchronously open a binary, `.gpr` project, or saved MD5 with optional import flags, run analysis if requested, and wait up to 10 minutes |
+| `ghidra.beginOpenBinary` | `{"path" \| "md5", "analyze?", "programName?", "processor?", "compilerSpec?", "loader?", "baseAddress?", "reimport?"}` | Start an async binary or `.gpr` open job with optional import flags and return a polling `token` |
 | `ghidra.pollOpenBinary` | `{"token"}` | Advance/poll pending open or analysis job and return progress snapshot |
 | `ghidra.beginReanalyze` | `{"md5?", "analyzers?"}` | Start async program reanalysis and return polling `token` |
 | `ghidra.reanalyze` | `{"md5?", "analyzers?", "wait?"}` | Start analysis, optionally wait (`default: true`), persist, and refresh open buffers |
 | `ghidra.closeSession` | `{"md5?", "force?"}` | Close a clean program session (rejects pending renames or dirty buffers) and clear caches |
+| `ghidra.deleteSession` | `{"md5?"}` | Delete a clean program session with its project, checkpoints, and logs, and clear caches |
+| `ghidra.checkpoints` | `{"md5?"}` | List saved project checkpoints for the session (`items`, `maxPerBinary`) |
+| `ghidra.createCheckpoint` | `{"md5?", "name?"}` | Persist the clean session and save a project checkpoint |
+| `ghidra.restoreCheckpoint` | `{"md5?", "id?", "name?"}` | Force-stop Ghidra without save, restore a checkpoint, relaunch, and refresh all open views |
+| `ghidra.resetSession` | `{"md5?", "reopen?", "analyze?"}` | Delete `ghidra/` and checkpoints while keeping `binary` and `binary.json`, optionally re-import and analyze |
 | `ghidra.cancelJob` | `{}` | Returns explicit guidance because installed `ghidra-mcp` exposes `job.get` / `job.wait` without `job.cancel` |
 
 ### Program catalogs and documents
@@ -76,7 +81,7 @@ All 45 commands declared in `COMMANDS` (`src/server/mod.rs`) and dispatched acro
 | Command | Arguments | Description |
 | --- | --- | --- |
 | `ghidra.resolveTarget` | `{"md5?", "input" \| "target", "currentAddress?"}` | Resolve user input (address, relative offset `-0x80`, or symbol) to a canonical target |
-| `ghidra.location` | `{"uri", "position" \| "address", "version?"}` | Map cursor UTF-16 `Position` to native `CodeLocation`, or map `code_unit_address` back to `Position` |
+| `ghidra.location` | `{"uri", "position?" \| "address?", "version?"}` | Map cursor UTF-16 `Position` to native `CodeLocation`, map `code_unit_address` back to `Position`, or return ordered UTF-16 location spans when `position` and `address` are absent |
 | `ghidra.reveal` | `{"md5?", "address"}` | Open containing function and return UTF-16 `Range` for `address` |
 | `ghidra.typeAtPosition` | `{"uri", "position"}` | Resolve data type metadata at a decompiler token position |
 | `ghidra.listingWindow` | `{"md5?", "address?", "cursor?", "limit?", "showTemplateArguments?", "exactStart?"}` | Fetch bounded disassembly listing window with collapsed undefined byte runs and xrefs |
@@ -121,7 +126,7 @@ ghidra-lsp/
 │   ├── engine/                 # Decompilation, navigation, completion, hierarchy, rename lifecycle
 │   ├── graph/                  # Basic-block CFG and bounded call-graph builders
 │   ├── mutations/              # Comment, function prototype, and variable batch planners
-│   ├── server/                 # LSP trait implementation and 45 custom command handlers
+│   ├── server/                 # LSP trait implementation and 49 custom command handlers
 │   ├── types_doc/              # JSONC lexer/parser, validation, conflict check, type mutations
 │   └── views/                  # Cached metadata, listing window, memory chunk, byte inspector
 ├── xtask/                      # Workspace verification CLI (fmt, headers, lines, forbidden, ci)

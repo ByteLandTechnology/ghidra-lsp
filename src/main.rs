@@ -11,6 +11,8 @@ mod backend;
 mod binary;
 /// Repeatable comment insertion inside virtual C documents.
 mod comments;
+/// Failure diagnosis from backend logs and safe repairs.
+mod diagnose;
 /// Virtual document state, token alignment, and UTF-16 helpers.
 mod document;
 /// Session selection, symbol table, and decompilation engine.
@@ -48,6 +50,9 @@ struct Args {
   /// Request timeout in milliseconds for backend MCP calls.
   #[arg(long, default_value_t = 35_000)]
   request_timeout_ms: u64,
+  /// JDK home directory passed to the `ghidra-mcp` child process as `JAVA_HOME`.
+  #[arg(long)]
+  java_home: Option<String>,
 }
 
 /// Parses command-line options and serves LSP requests over standard input and output.
@@ -58,9 +63,11 @@ async fn main() -> anyhow::Result<()> {
     mcp_command: args.mcp_command,
     mcp_args: args.mcp_arg,
     request_timeout_ms: args.request_timeout_ms,
+    java_home: args.java_home,
   };
   let (service, socket) = LspService::new(move |client| Server::new(client, config.clone()));
   LspServer::new(tokio::io::stdin(), tokio::io::stdout(), socket)
+    .concurrency_level(64)
     .serve(service)
     .await;
   Ok(())

@@ -11,8 +11,14 @@ local ghidra = require('ghidra-lsp')
 require('ghidra-lsp.buffer').setup_autocmds()
 
 vim.api.nvim_create_user_command('GhidraOpenBinary', function(opts)
-    ghidra.open_binary(opts.args ~= '' and opts.args or nil)
-end, { nargs = '?', complete = 'file', desc = 'Open a binary in Ghidra LSP' })
+    ghidra.open_binary(#opts.fargs > 0 and opts.fargs or nil)
+end, {
+    nargs = '*',
+    complete = function(arg_lead, cmd_line)
+        return require('ghidra-lsp.open').complete(arg_lead, cmd_line)
+    end,
+    desc = 'Open a binary or .gpr project in Ghidra LSP',
+})
 
 vim.api.nvim_create_user_command('GhidraSelectSession', function(opts)
     ghidra.select_session(opts.args ~= '' and opts.args or nil)
@@ -21,6 +27,30 @@ end, { nargs = '?', desc = 'Select active Ghidra session' })
 vim.api.nvim_create_user_command('GhidraCloseSession', function(opts)
     ghidra.close_session(opts.args ~= '' and opts.args or nil)
 end, { nargs = '?', desc = 'Close active or specified Ghidra session' })
+
+vim.api.nvim_create_user_command('GhidraCheckpoints', function(opts)
+    ghidra.checkpoints(opts.args ~= '' and opts.args or nil)
+end, { nargs = '?', desc = 'Browse and restore saved Ghidra project checkpoints' })
+
+vim.api.nvim_create_user_command('GhidraRestoreCheckpoint', function(opts)
+    ghidra.restore_checkpoint(opts.args ~= '' and opts.args or nil)
+end, {
+    nargs = '?',
+    complete = function(arg)
+        return require('ghidra-lsp.checkpoints').complete_checkpoints(arg)
+    end,
+    desc = 'Restore previous or specified Ghidra project checkpoint',
+})
+
+vim.api.nvim_create_user_command('GhidraResetSession', function(opts)
+    ghidra.reset_session(opts.args ~= '' and opts.args or nil)
+end, {
+    nargs = '?',
+    complete = function()
+        return { 'analyze', 'noanalyze' }
+    end,
+    desc = 'Reset active Ghidra session to a clean binary import',
+})
 
 vim.api.nvim_create_user_command('GhidraReanalyze', function()
     ghidra.reanalyze()

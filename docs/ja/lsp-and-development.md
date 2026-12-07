@@ -1,6 +1,6 @@
 # LSP と開発規約
 
-この章では、`ghidra-lsp` が公開する LSP ケーパビリティの完全一覧、45 個のカスタムコマンド（`workspace/executeCommand`）、ワークベンチ操作の許可リスト、`AGENTS.md` の設計規約、および `cargo xtask ci` 検証パイプラインをまとめます。
+この章では、`ghidra-lsp` が公開する LSP ケーパビリティの完全一覧、49 個のカスタムコマンド（`workspace/executeCommand`）、ワークベンチ操作の許可リスト、`AGENTS.md` の設計規約、および `cargo xtask ci` 検証パイプラインをまとめます。
 
 ## LSP ケーパビリティ一覧
 
@@ -29,7 +29,7 @@
 | `codeLensProvider` | `resolveProvider: false` | 関数ヘッダ上に `Listing`, `Call Graph`, `Control Flow`, `Callers`, `Callees`, `References` を表示 |
 | `foldingRangeProvider` | `true` | `{ ... }` ブロックおよび複数行 `//`・`/* ... */` コメントの折りたたみ範囲を返却 |
 | `documentLinkProvider` | `resolveProvider: false` | 本文やコメント内の `ghidra://`、`ram:...`、`0x...` をクリック可能リンクに変換 |
-| `executeCommandProvider` | 全 45 個の `ghidra.*` コマンド | セッション、ナビゲーション、ビュー、グラフ、安全編集を実行 |
+| `executeCommandProvider` | 全 49 個の `ghidra.*` コマンド | セッション、チェックポイント、ナビゲーション、ビュー、グラフ、安全編集を実行 |
 
 ### カスタム LSP 通知
 
@@ -44,9 +44,9 @@
 }
 ```
 
-## `workspace/executeCommand` カタログ（全 45 コマンド）
+## `workspace/executeCommand` カタログ（全 49 コマンド）
 
-`src/server/mod.rs` の `COMMANDS` 配列で公開され、`commands.rs` / `domain_commands.rs` / `edit_commands.rs` / `view_commands.rs` にディスパッチされる全 45 コマンドです。
+`src/server/mod.rs` の `COMMANDS` 配列で公開され、`commands.rs` / `checkpoint_commands.rs` / `domain_commands.rs` / `edit_commands.rs` / `view_commands.rs` にディスパッチされる全 49 コマンドです。
 
 ### セッション・プログラムライフサイクル
 
@@ -54,13 +54,18 @@
 | --- | --- | --- |
 | `ghidra.sessions` | `{}` | `ghidra-mcp` 上の全セッション一覧を取得 |
 | `ghidra.selectSession` | `{ md5 }` | 指定 `md5` が `ready` であることを確認してアクティブセッションに設定 |
-| `ghidra.openBinary` | `{ path \| md5, analyze? }` | バイナリパスまたは保存済み `md5` を同期オープンし、必要に応じて自動解析完了まで待機 |
-| `ghidra.beginOpenBinary` | `{ path \| md5, analyze? }` | 非同期でバイナリオープン／解析を開始し、ポーリング用 `token` を返却 |
+| `ghidra.openBinary` | `{ path \| md5, analyze?, programName?, processor?, compilerSpec?, loader?, baseAddress?, reimport? }` | バイナリ、`.gpr` プロジェクト、または保存済み `md5` を任意のインポートフラグ付きで同期オープンし、自動解析完了まで待機 |
+| `ghidra.beginOpenBinary` | `{ path \| md5, analyze?, programName?, processor?, compilerSpec?, loader?, baseAddress?, reimport? }` | バイナリまたは `.gpr` プロジェクトの非同期オープンジョブを任意のインポートフラグ付きで開始し、ポーリング用 `token` を返却 |
 | `ghidra.pollOpenBinary` | `{ token }` | 非同期オープン／再解析ジョブの進捗（`opening` / `analysis` / `ready` / `failed`）をポーリング |
 | `ghidra.beginReanalyze` | `{ md5?, analyzers? }` | 非同期でプログラム再解析ジョブを開始し、ポーリング用 `token` を返却 |
 | `ghidra.reanalyze` | `{ md5?, analyzers?, wait? }` | プログラム再解析を開始（既定で `wait: true`、完了後 `program.save` と文書更新） |
 | `ghidra.cancelJob` | `{}` | 現在の `ghidra-mcp` に `job.cancel` がないことを明示通知（解析自体の中断は不可） |
 | `ghidra.closeSession` | `{ md5?, force? }` | 保留中リネームや未保存編集がないことを確認してセッションを閉じ、キャッシュを破棄 |
+| `ghidra.deleteSession` | `{ md5? }` | 保留中リネームや未保存編集がないことを確認し、セッションとそのプロジェクト・チェックポイント・ログを削除してキャッシュを破棄 |
+| `ghidra.checkpoints` | `{ md5? }` | セッションの保存済みチェックポイント一覧（`items`、`maxPerBinary`）を取得 |
+| `ghidra.createCheckpoint` | `{ md5?, name? }` | クリーンなセッションを永続化してプロジェクトチェックポイントを作成 |
+| `ghidra.restoreCheckpoint` | `{ md5?, id?, name? }` | Ghidra を保存せず停止してチェックポイントを復元・再起動し、全ビューを再同期 |
+| `ghidra.resetSession` | `{ md5?, reopen?, analyze? }` | `binary` と `binary.json` を残して `ghidra/` とチェックポイントを削除し、必要に応じて再インポート・解析 |
 | `ghidra.configure` | `{ templateArguments? }` | 表示設定（`"omit"` / `"show"`）を動的更新 |
 
 ### カタログ・検索・ドキュメント管理
@@ -86,7 +91,7 @@
 
 | コマンド名 | 主な入力パラメータ | 動作概要 |
 | --- | --- | --- |
-| `ghidra.location` | `{ uri, position?, address?, version? }` | カーソル UTF-16 位置 ↔ コードユニットアドレス／GUI 位置を相互変換 |
+| `ghidra.location` | `{ uri, position?, address?, version? }` | カーソル UTF-16 位置 ↔ コードユニットアドレス／GUI 位置を相互変換、または `position` と `address` 省略時に順序付き UTF-16 スパン位置スナップショットを返却 |
 | `ghidra.reveal` | `{ md5?, address }` | アドレスを所有する関数を開き、該当トークン範囲と一致精度（`exact`）を返却 |
 | `ghidra.resolveTarget` | `{ md5?, input, currentAddress? }` | 入力文字列（アドレス、オフセット式、シンボル名）をターゲットアドレスへ解決 |
 | `ghidra.typeAtPosition` | `{ uri, position }` | カーソル位置のシンボルまたはトークンに対応するデータ型定義を取得 |

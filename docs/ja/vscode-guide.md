@@ -31,7 +31,7 @@ code --install-extension editors/vscode/ghidra-lsp-<version>.vsix
 | `ghidra.strings` | Strings | 折りたたみ | デフォルトアドレス空間から抽出された定義済み文字列一覧（クリックで `ghidra-string://` を表示） |
 | `ghidra.types` | Data Types | 表示 | カテゴリ別のデータ型ツリー。型の作成（`ghidraLsp.createType`）・編集（`ghidraLsp.editType`）・削除（`ghidraLsp.deleteType`）に対応 |
 
-ファイルエクスプローラ上の任意の実行ファイルを右クリックして **Ghidra: Open Binary** を選択するか、各ビューの Welcome 画面からバイナリを開くことができます。
+ファイルエクスプローラ上の任意の実行ファイル・ファームウェアイメージ・`.gpr` プロジェクトを右クリックして **Ghidra: Open Binary or Project**（または **Ghidra: Open Binary or Project with Options…**）を選択するか、各ビューの Welcome 画面から開くことができます。
 
 ## 逆コンパイルエディタとカスタムエディタ
 
@@ -45,7 +45,7 @@ code --install-extension editors/vscode/ghidra-lsp-<version>.vsix
 
 ### 2 つのカスタムエディタ（`customEditors`）
 
-`editors/vscode/package.json` には `priority: "option"` のカスタムエディタが 2 つ登録されており、通常のテキストタブとグラフィカル表示を **Ghidra: Switch Analysis View…**（`ghidraLsp.analysisView`）や **Reopen Editor With…** で切り替えられます。
+`editors/vscode/package.json` には 2 つのカスタムエディタが登録されています（`ghidra.analysisControlFlow` は `priority: "option"`、`ghidra.dataTypeEditor` は `priority: "default"`）。通常のテキストタブとグラフィカル表示は **Ghidra: Switch Analysis View…**（`ghidraLsp.analysisView`）、ヘッダの **`JSONC`** ボタン、または **Reopen Editor With…** で切り替えられます。
 
 1. **Ghidra Control Flow（`ghidra.analysisControlFlow`）**
    - 対象: `ghidra-listing:/listing/*`
@@ -59,7 +59,7 @@ code --install-extension editors/vscode/ghidra-lsp-<version>.vsix
    - `.ghidra-type` JSONC ドキュメントと**同一のテキストバッファとドラフトを共有**するグラフィカルフォームです。
    - 上部ヘッダに型種別バッジ（`struct` / `union` / `enum` / `function`）・型パス・バイト数・メンバ数、未保存ステータス、および隣のタブに `.ghidra-type` テキストエディタを開く **`JSONC`** ボタンを備えています（JSONC 本文へ `"$schema"` は追加しません）。
    - 構造体フィールドのドラッグ移動・矢印キー並び替え、ソート、フォーカス行ハイライト、点線枠の `+ Add field` スロットによる行追加／削除、列挙体値、関数シグネチャパラメータ編集を行いつつ、`ghidra-type` 診断結果（バリデーションエラー）をフォーム上部にリアルタイム表示します。
-   - 組み込み型や `typedef` などは読み取り専用として安全に表示されます。
+   - 組み込み型や `typedef` などは `.ghidra-type-readonly` としてスキーマ検証を除外したうえで、読み取り専用理由をインラインバナーに明示して安全に表示されます。クライアントミドルウェアにより、型定義ジャンプやワークスペースシンボルも既定でこのエディタへルーティングされます（メモリ上のグローバルシンボルは `ghidra-listing://` 行へ、データアドレスリンクは `ghidraLsp.goToAddress` へ変換されます）。
 
 ![VS Code でのデータ型グラフィカルエディタと JSONC 編集](../assets/screenshots/vscode-type-editor-and-jsonc.svg)
 
@@ -91,7 +91,7 @@ code --install-extension editors/vscode/ghidra-lsp-<version>.vsix
 
 ## 5 種類コメントスレッドとリネーム UI
 
-- **横並びタブ付きコメントスレッド**: エディタのガター／行上で `Ctrl+.`（macOS は `Cmd+.`）から **Edit comments at …** を選ぶと、ネイティブ VS Code コメントスレッド（`CommentThread`）が開きます。上部の **Comment type** 行に並んだ `PLATE`、`PRE`、`EOL`、`POST`、`REPEATABLE (ext)` の 5 つのバッジタブをクリックして `ghidraLsp.selectCommentKind`（Switch Comment Kind）で区分を切り替え、下の単一エディタ欄で `Edit` / `Save` / `Cancel` を使ってインライン編集できます。
+- **横並びタブ付きコメントスレッドと 5 種類コメントフォーム**: 擬似コード上のトークンで `Ctrl+.`（macOS は `Cmd+.`）から **Edit comments at …** を選ぶと、ネイティブ VS Code コメントスレッド（`CommentThread`）が開き、上部の **Comment type** 行に並んだ `PLATE`、`PRE`、`EOL`、`POST`、`REPEATABLE (ext)` の 5 つのバッジタブで区分を切り替えてインライン編集できます。一方、**Symbol Inspector**、**Function Inspector**、**Program Listing** ツールバー、グローバルシンボル、または閉じた関数から **Edit comment** を実行した場合は、擬似コードタブを開かずに `ghidra.commentsAt` / `ghidra.saveComment` 連携の 5 種類コメントフォームが開きます（未保存ドラフト破棄時はいずれも確認ダイアログを表示します）。
 - **リネームバッジとステータスバー**: `F2` でリネームをプレビューすると、影響を受けるすべての開いた `ghidra://` タブに `M` バッジが付き、ステータスバーに保留中のリネーム件数と元の関数へ戻るコマンド（`ghidraLsp.showPendingRename`）が表示されます。
 
 ![VS Code での 5 種インラインコメントと保留中リネーム](../assets/screenshots/vscode-comments-and-rename.svg)
@@ -145,7 +145,7 @@ code --install-extension editors/vscode/ghidra-lsp-<version>.vsix
 
 | カテゴリ | コマンド ID とタイトル |
 | --- | --- |
-| セッション・解析 | `ghidraLsp.openBinary`（Open Binary）、`ghidraLsp.openRecent`（Open Recent Program）、`ghidraLsp.selectSession`（Select Session）、`ghidraLsp.selectSessionItem`（Switch to Session）、`ghidraLsp.openRecentItem`（Reopen Session）、`ghidraLsp.refreshSessions`（Refresh Sessions）、`ghidraLsp.closeSession`（Close Program）、`ghidraLsp.reanalyze`（Reanalyze Program）、`ghidraLsp.cancelAnalysis`（Stop Waiting for Analysis）、`ghidraLsp.programOverview`（Program Overview）、`ghidraLsp.installBinaries`（Install or Update Binaries） |
+| セッション・解析 | `ghidraLsp.openBinary`（Open Binary or Project）、`ghidraLsp.openBinaryWithOptions`（Open Binary or Project with Options…）、`ghidraLsp.openRecent`（Open Recent Program）、`ghidraLsp.selectSession`（Select Session）、`ghidraLsp.selectSessionItem`（Switch to Session）、`ghidraLsp.openRecentItem`（Reopen Session）、`ghidraLsp.refreshSessions`（Refresh Sessions）、`ghidraLsp.closeSession`（Close Program）、`ghidraLsp.reanalyze`（Reanalyze Program）、`ghidraLsp.restorePreviousCheckpoint`（Undo Last Edit (Restore Previous Checkpoint)）、`ghidraLsp.restoreCheckpoint`（Restore Project Checkpoint…）、`ghidraLsp.resetSession`（Reset Session (Clean Re-import)）、`ghidraLsp.cancelAnalysis`（Stop Waiting for Analysis）、`ghidraLsp.programOverview`（Program Overview）、`ghidraLsp.installBinaries`（Install or Update Binaries） |
 | ナビゲーション・詳細 | `ghidraLsp.openFunction`（Open Function）、`ghidraLsp.goToAddress`（Go to Address）、`ghidraLsp.demangle`（Demangle C++ Symbols）、`ghidraLsp.refresh`（Refresh Documents）、`ghidraLsp.refreshBrowser`（Refresh Program Browser）、`ghidraLsp.refreshStrings`（Refresh Strings）、`ghidraLsp.functionDetails`（Function Details）、`ghidraLsp.inspectType`（Inspect Type at Cursor）、`ghidraLsp.browseSymbol`（Show Symbol Details） |
 | リネーム・編集 | `ghidraLsp.renameSymbol`（Rename Symbol）、`ghidraLsp.saveRename`（Submit Pending Rename）、`ghidraLsp.saveAllRenames`（Submit All Pending Renames）、`ghidraLsp.showPendingRename`（Show Pending Rename）、`ghidraLsp.discardRename`（Discard Pending Rename）、`ghidraLsp.codeActions`（Code Actions…）、`ghidraLsp.editComment`（Edit Comment）、`ghidraLsp.editCommentText` / `ghidraLsp.selectCommentKind`（Switch Comment Kind） / `ghidraLsp.saveComment` / `ghidraLsp.cancelCommentEdit` / `ghidraLsp.closeCommentEditor`（インラインコメント操作）、`ghidraLsp.editFunction`（Edit Function Signature）、`ghidraLsp.editVariables`（Edit Variables and Parameters）、`ghidraLsp.editSymbol`（Edit Global Symbol） |
 | データ型 | `ghidraLsp.createType`（Create Data Type）、`ghidraLsp.editType`（Edit Data Type）、`ghidraLsp.deleteType`（Delete Data Type）、`ghidraLsp.applyType`（Apply Data Type）、`ghidraLsp.typeDetails`（Data Type Details）、`ghidraLsp.compareType`（Compare Data Type with Ghidra）、`ghidraLsp.reloadType`（Reload Data Type from Ghidra） |

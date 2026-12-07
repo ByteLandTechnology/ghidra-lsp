@@ -5,14 +5,17 @@ import { StringsView } from './strings-view';
 import { StringFiles, stringScheme } from './string-files';
 import { DataTypeEditorView } from './type-editor-view';
 import * as vscode from 'vscode';
+import { countLabel, inlineText, statusAccessibility } from './a11y';
 import { ProgramBrowser } from './browser';
 import { ProgramContext } from './context';
 import { EditingUI } from './editing';
 import { Workbench } from './workbench';
 import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
 import { Call, GhidraMemory, VirtualDocument } from './memory';
-import { AnalysisTracker, isOpenSession, SessionsView } from './sessions';
+import { deleteSession } from './session-delete';
+import { AnalysisTracker, isOpenSession, SessionNode, SessionsView } from './sessions';
 import { formatFriendlyError } from './error';
+import { DiagnosedError, Diagnosis, FailureHost, reportFailure } from './diagnosis';
 import { ReadonlyRenames } from './rename';
 import { DocumentLabels } from './labels';
 import { symbolName, setShowTemplateArguments, displayAddress } from './names';
@@ -26,7 +29,12 @@ import { ViewSets } from './views';
 import { AnalysisMode, ControlFlowView } from './control-flow-view';
 import { singleKeyShortcutsEnabled } from './program-views-controller';
 import { DataTypeFiles, typeScheme } from './type-files';
+import { registerCheckpointCommands } from './checkpoints';
 import { installManagedBinaries, resolveOrInstallBinaries, ResolvedBinaries } from './installer';
+import { createLspMiddleware } from './lsp-middleware';
+import {
+    extractCandidatePrograms, formatOpenDisplayName, OpenProgramRequest, resolveOpenInput,
+} from './open-options';
 
 /** Active LSP language client instance for `ghidra-lsp`. */
 let client: LanguageClient | undefined;
@@ -39,56 +47,17 @@ interface FunctionInfo { name: string; demangled_name?: string; namespace?: stri
 /** Session summary item returned by `ghidra.sessions`. */
 interface SessionInfo { md5: string; status: string; fileName?: string; name?: string }
 /** Background binary open or analysis progress payload from `ghidra.analysisStatus`. */
-interface AnalysisOperation { token: string; md5: string; state: 'pending' | 'ready' | 'failed'; stage?: string; phase?: string; detail?: string; percentage?: number; error?: string; analyzed: boolean; analysisRunning: boolean }
+interface AnalysisOperation { token: string; md5: string; state: 'pending' | 'ready' | 'failed'; stage?: string; phase?: string; detail?: string; percentage?: number; error?: string; diagnosis?: Diagnosis; analyzed: boolean; analysisRunning: boolean }
 /** Start the `ghidra-lsp` language server and register all extension views and commands. */
 export async function activate(extension: vscode.ExtensionContext): Promise<void> {
     let renames: ReadonlyRenames;
     let references: ReferenceViews;
+    let typeFiles: DataTypeFiles;
+    let listingFiles: ListingFiles;
     const output = vscode.window.createOutputChannel('Ghidra LSP');
     extension.subscriptions.push(output);
     const config = vscode.workspace.getConfiguration('ghidraLsp');
     setShowTemplateArguments(config.get('templateArguments') === 'show');
-    const createClientOptions = (mcpCommand: string): LanguageClientOptions => {
-        const current = vscode.workspace.getConfiguration('ghidraLsp');
-        return {
-            // Reference views of Listing rows are not decompiler documents; only decompiled and Markdown ones reach the server.
-            documentSelector: [{ scheme: 'ghidra' }, { scheme: referenceScheme, language: 'ghidra-decompiled' }, { scheme: referenceScheme, language: 'markdown' }],
-            outputChannel: output,
-            uriConverters: {
-                code2Protocol: uri => (referenceSource(uri) || uri).toString(),
-                protocol2Code: uri => vscode.Uri.parse(uri),
-            },
-            middleware: {
-                didOpen: async (document, next) => { if (document.uri.scheme !== referenceScheme) { await next(document); } },
-                didChange: async (event, next) => { if (event.document.uri.scheme !== referenceScheme) { await next(event); } },
-                didClose: async (document, next) => { if (document.uri.scheme !== referenceScheme) { await next(document); } },
-                didSave: async (document, next) => { if (!['ghidra', referenceScheme].includes(document.uri.scheme)) { await next(document); } },
-                provideReferences: async (document, position, context, token, next) => {
-                    const locations = await next(document, position, context, token);
-                    return locations && references ? references.locations(locations, token, document.uri) : locations;
-                },
-                provideCodeActions: async (document, range, context, token, next) => {
-                    const actions = await next(document, range, context, token);
-                    return actions?.filter(action => !nativeNavigationCommands.has(typeof action.command === 'string' ? action.command : action.command?.command || ''));
-                },
-                provideCodeLenses: async (document, token, next) => {
-                    const lenses = await next(document, token);
-                    return lenses?.filter(lens => !lens.command || !nativeNavigationCommands.has(lens.command.command));
-                },
-                provideRenameEdits: async (document, position, name, token, next) => {
-                    const edit = await next(document, position, name, token);
-                    renames?.schedule(document.uri.authority);
-                    return edit;
-                },
-            },
-            initializationOptions: {
-                readonlyDocuments: true,
-                mcpCommand, mcpArgs: current.get('mcpArgs'),
-                requestTimeoutMs: current.get('requestTimeoutMs'),
-                templateArguments: current.get('templateArguments'),
-            },
-        };
-    };
     let startup: Promise<void> | undefined;
     const requests = new Map<string, Set<Promise<unknown>>>();
     const call: Call = async <T>(command: string, args: object = {}): Promise<T> => {
@@ -108,6 +77,33 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         pending.add(tracked);
         return tracked;
     };
+    const createClientOptions = (mcpCommand: string): LanguageClientOptions => {
+        const current = vscode.workspace.getConfiguration('ghidraLsp');
+        return {
+            // Reference views of Listing rows are not decompiler documents; only decompiled and Markdown ones reach the server.
+            documentSelector: [{ scheme: 'ghidra' }, { scheme: referenceScheme, language: 'ghidra-decompiled' }, { scheme: referenceScheme, language: 'markdown' }],
+            outputChannel: output,
+            uriConverters: {
+                code2Protocol: uri => (referenceSource(uri) || uri).toString(),
+                protocol2Code: uri => vscode.Uri.parse(uri),
+            },
+            middleware: createLspMiddleware({
+                call,
+                typeFiles: () => typeFiles,
+                listingFiles: () => listingFiles,
+                references: () => references,
+                renames: () => renames,
+                nativeNavigationCommands,
+            }),
+            initializationOptions: {
+                readonlyDocuments: true,
+                mcpCommand, mcpArgs: current.get('mcpArgs'),
+                javaHome: current.get<string>('javaHome') || null,
+                requestTimeoutMs: current.get('requestTimeoutMs'),
+                templateArguments: current.get('templateArguments'),
+            },
+        };
+    };
     async function settleRequests(md5: string): Promise<void> {
         // Finishing a render can enqueue its next query. Drain those continuations
         // before disconnecting the analysis session beneath a closing editor.
@@ -125,9 +121,10 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
     const stringsView = new StringsView(call, context, stringFiles);
     const browser = new ProgramBrowser(call, context, md5 => stringsView.refresh(md5));
     let listingViews: ListingViews | undefined;
-    const workbench = new Workbench(call, context, editor => listingViews?.addressAt(editor) || memoryAddressAt(editor));
-    const typeFiles = new DataTypeFiles(call, context, extension.workspaceState);
-    const editing = new EditingUI(call, context, typeFiles);
+    const companionCursorAddress = (editor: vscode.TextEditor | undefined): string | undefined => listingViews?.addressAt(editor) || memoryAddressAt(editor);
+    const workbench = new Workbench(call, context, companionCursorAddress);
+    typeFiles = new DataTypeFiles(call, context, extension.workspaceState);
+    const editing = new EditingUI(call, context, typeFiles, companionCursorAddress);
     const typeEditorView = new DataTypeEditorView(call);
     extension.subscriptions.push(context, tracker, stringFiles, stringsView, sessionsView, sessionsTree, browser, workbench, editing, typeFiles, typeEditorView);
     const memory = new GhidraMemory(call);
@@ -145,7 +142,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
     }));
     extension.subscriptions.push(memory, renames, vscode.workspace.registerFileSystemProvider('ghidra', memory, { isCaseSensitive: true, isReadonly: true }));
     const byteFiles = new MemoryFiles(call, context);
-    const listingFiles = new ListingFiles(call, context, byteFiles, extension.workspaceState);
+    listingFiles = new ListingFiles(call, context, byteFiles, extension.workspaceState);
     listingViews = new ListingViews(call, listingFiles);
     const graphView = new ControlFlowView(listingFiles, workbench, context);
     extension.subscriptions.push(vscode.workspace.onDidChangeConfiguration(async event => {
@@ -183,11 +180,13 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
     references = new ReferenceViews(call, labels, context, ensureLanguage);
     extension.subscriptions.push(references);
     const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 10);
+    status.name = 'Ghidra active program';
     status.command = 'ghidraLsp.programOverview';
-    status.tooltip = 'Ghidra program overview';
+    status.tooltip = 'Open Ghidra program overview';
     const analysisStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 11);
+    analysisStatus.name = 'Ghidra analysis progress';
     analysisStatus.command = 'ghidra.sessions.focus';
-    analysisStatus.tooltip = 'Show Ghidra analysis progress';
+    analysisStatus.tooltip = 'Show Ghidra analysis progress in Sessions';
     extension.subscriptions.push(tracker.onDidChange(() => {
         const tasks = tracker.active;
         void vscode.commands.executeCommand('setContext', 'ghidra.hasWaitingAnalysis', tasks.some(task => task.cancellable));
@@ -195,8 +194,13 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         const task = tasks[tasks.length - 1];
         const stage = task.stage === 'import' ? (task.background ? 'Background import' : 'Importing') : (task.background ? 'Background analysis' : 'Analyzing');
         const percentage = typeof task.percentage === 'number' ? ` ${Math.round(task.percentage)}%` : '';
-        analysisStatus.text = tasks.length > 1 ? `$(sync~spin) Ghidra: ${tasks.length} analysis tasks`
-            : `$(sync~spin) Ghidra: ${task.name} · ${stage}${percentage}`;
+        const detail = task.detail ? ` · ${inlineText(task.detail, 28)}` : '';
+        analysisStatus.text = tasks.length > 1 ? `$(sync~spin) Ghidra: ${countLabel(tasks.length, 'analysis task')}`
+            : `$(sync~spin) Ghidra: ${task.name} · ${stage}${percentage}${detail}`;
+        analysisStatus.tooltip = tasks.length > 1
+            ? `${countLabel(tasks.length, 'analysis task')}\nClick to focus Ghidra Sessions.`
+            : `${task.name} · ${stage}${percentage}${task.detail ? ` · ${task.detail}` : ''}\nClick to focus Ghidra Sessions.`;
+        analysisStatus.accessibilityInformation = statusAccessibility(analysisStatus.text, 'Show Ghidra Sessions');
         analysisStatus.show();
     }));
     const programVersions = new Map<string, string>();
@@ -207,6 +211,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         const entry = uri?.scheme === 'ghidra' && uri.authority.toLowerCase() === md5 ? displayAddress(decodeURIComponent(uri.path.split('/').pop() || '')) : '';
         const address = listingViews.addressAt(vscode.window.activeTextEditor);
         status.text = `$(file-binary) ${context.name(md5)}${entry ? ` · ${entry}` : ''}${address ? ` · ${plainAddress(address)}` : ''}`;
+        status.accessibilityInformation = statusAccessibility(status.text, 'Open Ghidra program overview');
         status.show();
     };
     function log(error: unknown): void { output.appendLine(String(error)); }
@@ -216,6 +221,12 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
     }), vscode.window.onDidChangeActiveTextEditor(editor => {
         if (editor && ['ghidra', listingScheme, memoryScheme, typeScheme, 'ghidra-type-current', stringScheme, referenceScheme].includes(editor.document.uri.scheme)) { void context.activate(editor.document.uri.authority).catch(log); }
         updateStatus();
+    }), vscode.window.tabGroups.onDidChangeTabs(() => {
+        const activeTab = vscode.window.tabGroups.activeTabGroup.activeTab;
+        if (activeTab?.input instanceof vscode.TabInputCustom && [typeScheme, listingScheme].includes(activeTab.input.uri.scheme)) {
+            void context.activate(activeTab.input.uri.authority).catch(log);
+            updateStatus();
+        }
     }));
     /** The address a listing should open at, and the function it belongs to. */
     const listingTarget = async (md5: string, resource?: unknown): Promise<{ address: string; entry?: string } | undefined> => {
@@ -244,9 +255,14 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         await context.activate(md5);
         updateStatus();
     };
+    const failureHost: FailureHost = {
+        call,
+        log,
+        restart: async () => { startup = resolveAndStart(); await startup; },
+    };
     const register = (name: string, action: (resource?: unknown, extra?: unknown) => Promise<void>): void => {
         extension.subscriptions.push(vscode.commands.registerCommand(`ghidraLsp.${name}`, async (resource?: unknown, extra?: unknown) => {
-            try { await action(resource, extra); } catch (error) { log(error); void vscode.window.showErrorMessage(formatFriendlyError(error)); }
+            try { await action(resource, extra); } catch (error) { log(error); void reportFailure(failureHost, error); }
         }));
     };
     let activeJobCounter = 0;
@@ -326,7 +342,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         }).catch(error => {
             log(error);
             sessionsView.refresh();
-            void vscode.window.showErrorMessage(`${title}: ${formatFriendlyError(error)}`);
+            void reportFailure(failureHost, error, `${title}: `);
         });
     }
 
@@ -336,25 +352,42 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
             await new Promise<void>(resolve => setTimeout(resolve, 500));
             operation = await call<AnalysisOperation>('ghidra.pollOpenBinary', { token: operation.token });
         }
-        if (operation.state === 'failed') { throw new Error(operation.error || 'Ghidra analysis failed'); }
+        if (operation.state === 'failed') {
+            const message = operation.error || 'Ghidra analysis failed';
+            throw operation.diagnosis ? new DiagnosedError(message, operation.diagnosis) : new Error(message);
+        }
         report(operation);
         return operation;
     }
 
     const analysisPrompts = new Map<string, object>();
-    async function openBinary(selected: vscode.Uri): Promise<void> {
-        if (selected.scheme !== 'file') { throw new Error('Choose a local binary'); }
-        const name = selected.path.split('/').pop() || 'Binary';
-        await openProgram({ path: selected.fsPath }, name, selected.fsPath);
-    }
-    async function openProgram(target: { path: string } | { md5: string }, name: string, originalPath?: string): Promise<void> {
-        const session = await vscode.window.withProgress({
-            location: vscode.ProgressLocation.Window, title: `Ghidra: Opening ${name}`,
-        }, async () => {
-            const operation = await call<AnalysisOperation>('ghidra.beginOpenBinary', target);
-            sessionsView.refresh();
-            return pollAnalysis(operation, () => {});
-        });
+    async function openProgram(
+        target: OpenProgramRequest,
+        name: string,
+        originalPath?: string,
+        allowCandidatePrompt = false,
+    ): Promise<void> {
+        let session: AnalysisOperation;
+        try {
+            session = await vscode.window.withProgress({
+                location: vscode.ProgressLocation.Window, title: `Ghidra: Opening ${name}`,
+            }, async () => {
+                const operation = await call<AnalysisOperation>('ghidra.beginOpenBinary', target);
+                sessionsView.refresh();
+                return pollAnalysis(operation, () => {});
+            });
+        } catch (error) {
+            const candidates = allowCandidatePrompt && !target.programName ? extractCandidatePrograms(error) : undefined;
+            if (!candidates) { throw error; }
+            const chosen = await vscode.window.showQuickPick(candidates, {
+                title: 'Select Ghidra Program',
+                placeHolder: `Multiple programs exist in ${name}`,
+            });
+            if (!chosen) { throw error; }
+            const nextName = originalPath ? formatOpenDisplayName(originalPath, chosen) : `${name} (${chosen})`;
+            await openProgram({ ...target, programName: chosen }, nextName, originalPath, false);
+            return;
+        }
         await context.remember(session.md5, name, originalPath);
         await context.activate(session.md5, name, originalPath);
         await browser.open(session.md5, name);
@@ -390,9 +423,15 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         })), { placeHolder: 'Select a ready Ghidra session' });
         if (choice) { await context.activate(choice.md5, choice.label); await browser.open(choice.md5, choice.label); }
     });
-    register('openBinary', async resource => {
-        const selected = resource instanceof vscode.Uri ? resource : (await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: 'Open with Ghidra' }))?.[0];
-        if (selected) { await openBinary(selected); }
+    // Tree views can pass the selected session node to title actions; it is not an open target.
+    const openTarget = (resource: unknown): unknown => resource instanceof SessionNode ? undefined : resource;
+    register('openBinary', async (resource, extra) => {
+        const resolved = await resolveOpenInput(openTarget(resource), extra, false);
+        if (resolved) { await openProgram(resolved.target, resolved.name, resolved.originalPath, resolved.interactive); }
+    });
+    register('openBinaryWithOptions', async (resource, extra) => {
+        const resolved = await resolveOpenInput(openTarget(resource), extra, true);
+        if (resolved) { await openProgram(resolved.target, resolved.name, resolved.originalPath, true); }
     });
     register('openRecent', async resource => {
         const requested = resource ? context.recent.find(program => program.md5 === context.resolve(resource)) : undefined;
@@ -429,6 +468,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
             await call('ghidra.refresh', { md5 });
             listingFiles.refresh(md5);
             byteFiles.refresh(md5);
+            viewSets.refresh(md5);
             await typeFiles.refresh(md5);
             await renames.refresh(md5);
             await browser.refresh(md5);
@@ -442,7 +482,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         finally { await renames.refresh(md5); }
         await browser.refresh(md5);
     });
-    register('closeSession', async resource => {
+    register('closeSession', async (resource, extra) => {
         const md5 = context.require(resource);
         await renames.assertClean(md5);
         await typeFiles.closeEditors(md5);
@@ -467,7 +507,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
                 if (tabs.length && !await vscode.window.tabGroups.close(tabs)) { throw new Error('Closing the program was cancelled; its analysis session is still open'); }
             }
             await settleRequests(md5);
-            await call('ghidra.closeSession', { md5 });
+            await call(extra === 'delete' ? 'ghidra.deleteSession' : 'ghidra.closeSession', { md5 });
             memory.close(md5);
             references.close(md5);
             stringFiles.close(md5);
@@ -485,6 +525,11 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
     register('reanalyze', async resource => {
         const md5 = context.require(resource);
         await runAnalysis(md5, context.name(md5), true);
+    });
+    registerCheckpointCommands({
+        register, call, context, memory, labels, references, stringFiles, stringsView,
+        listingFiles, byteFiles, typeFiles, renames, browser, workbench, graphView, viewSets,
+        sessionsView, programVersions, runAnalysis,
     });
     register('demangle', async resource => {
         const md5 = context.require(resource);
@@ -519,6 +564,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         await browser.open(md5, label);
         sessionsView.refresh();
     });
+    register('deleteSession', resource => deleteSession({ call, context, sessionsView }, resource));
     register('openRecentItem', async resource => {
         let md5: string | undefined;
         if (typeof resource === 'string') {
@@ -666,11 +712,12 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
                 stringFiles.refresh(md5);
                 listingFiles.refresh(md5);
                 byteFiles.refresh(md5);
+                viewSets.refresh(md5);
                 const skipBrowser = (refreshedSeq.get(md5) ?? -1) >= seq;
                 void Promise.all([
                     ...(skipBrowser ? [] : [browser.refresh(md5)]),
-                    workbench.refresh(md5),
-                    graphView.refresh(md5),
+                    workbench.refresh(md5, { silent: true }),
+                    graphView.refresh(md5, { silent: true }),
                     renames.refresh(md5),
                 ]).catch(log);
             }, 150));
@@ -739,7 +786,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
                 programVersions.set(md5, version);
                 activeUnchanged = program.modified_at !== undefined && previous !== undefined && previous === version;
                 if (previous !== version) {
-                    await Promise.all([browser.refresh(md5), workbench.refresh(md5)]);
+                    await Promise.all([browser.refresh(md5), workbench.refresh(md5, { silent: true }), graphView.refresh(md5, { silent: true })]);
                 }
             }
             for (const document of new Set(vscode.window.visibleTextEditors.map(editor => editor.document))) {
