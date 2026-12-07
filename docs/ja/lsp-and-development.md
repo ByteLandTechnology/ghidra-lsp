@@ -61,6 +61,7 @@
 | `ghidra.reanalyze` | `{ md5?, analyzers?, wait? }` | プログラム再解析を開始（既定で `wait: true`、完了後 `program.save` と文書更新） |
 | `ghidra.cancelJob` | `{}` | 現在の `ghidra-mcp` に `job.cancel` がないことを明示通知（解析自体の中断は不可） |
 | `ghidra.closeSession` | `{ md5?, force? }` | 保留中リネームや未保存編集がないことを確認してセッションを閉じ、キャッシュを破棄 |
+| `ghidra.deleteSession` | `{ md5? }` | 保留中リネームや未保存編集がないことを確認し、セッションとそのプロジェクト・チェックポイント・ログを削除してキャッシュを破棄 |
 | `ghidra.checkpoints` | `{ md5? }` | セッションの保存済みチェックポイント一覧（`items`、`maxPerBinary`）を取得 |
 | `ghidra.createCheckpoint` | `{ md5?, name? }` | クリーンなセッションを永続化してプロジェクトチェックポイントを作成 |
 | `ghidra.restoreCheckpoint` | `{ md5?, id?, name? }` | Ghidra を保存せず停止してチェックポイントを復元・再起動し、全ビューを再同期 |
