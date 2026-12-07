@@ -49,6 +49,7 @@ All 49 commands declared in `COMMANDS` (`src/server/mod.rs`) and dispatched acro
 | `ghidra.beginReanalyze` | `{"md5?", "analyzers?"}` | Start async program reanalysis and return polling `token` |
 | `ghidra.reanalyze` | `{"md5?", "analyzers?", "wait?"}` | Start analysis, optionally wait (`default: true`), persist, and refresh open buffers |
 | `ghidra.closeSession` | `{"md5?", "force?"}` | Close a clean program session (rejects pending renames or dirty buffers) and clear caches |
+| `ghidra.deleteSession` | `{"md5?"}` | Delete a clean program session with its project, checkpoints, and logs, and clear caches |
 | `ghidra.checkpoints` | `{"md5?"}` | List saved project checkpoints for the session (`items`, `maxPerBinary`) |
 | `ghidra.createCheckpoint` | `{"md5?", "name?"}` | Persist the clean session and save a project checkpoint |
 | `ghidra.restoreCheckpoint` | `{"md5?", "id?", "name?"}` | Force-stop Ghidra without save, restore a checkpoint, relaunch, and refresh all open views |
