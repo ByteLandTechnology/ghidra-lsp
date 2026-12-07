@@ -12,8 +12,10 @@ import { EditingUI } from './editing';
 import { Workbench } from './workbench';
 import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
 import { Call, GhidraMemory, VirtualDocument } from './memory';
-import { AnalysisTracker, isOpenSession, SessionsView } from './sessions';
+import { deleteSession } from './session-delete';
+import { AnalysisTracker, isOpenSession, SessionNode, SessionsView } from './sessions';
 import { formatFriendlyError } from './error';
+import { DiagnosedError, Diagnosis, FailureHost, reportFailure } from './diagnosis';
 import { ReadonlyRenames } from './rename';
 import { DocumentLabels } from './labels';
 import { symbolName, setShowTemplateArguments, displayAddress } from './names';
@@ -45,7 +47,7 @@ interface FunctionInfo { name: string; demangled_name?: string; namespace?: stri
 /** Session summary item returned by `ghidra.sessions`. */
 interface SessionInfo { md5: string; status: string; fileName?: string; name?: string }
 /** Background binary open or analysis progress payload from `ghidra.analysisStatus`. */
-interface AnalysisOperation { token: string; md5: string; state: 'pending' | 'ready' | 'failed'; stage?: string; phase?: string; detail?: string; percentage?: number; error?: string; analyzed: boolean; analysisRunning: boolean }
+interface AnalysisOperation { token: string; md5: string; state: 'pending' | 'ready' | 'failed'; stage?: string; phase?: string; detail?: string; percentage?: number; error?: string; diagnosis?: Diagnosis; analyzed: boolean; analysisRunning: boolean }
 /** Start the `ghidra-lsp` language server and register all extension views and commands. */
 export async function activate(extension: vscode.ExtensionContext): Promise<void> {
     let renames: ReadonlyRenames;
@@ -96,6 +98,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
             initializationOptions: {
                 readonlyDocuments: true,
                 mcpCommand, mcpArgs: current.get('mcpArgs'),
+                javaHome: current.get<string>('javaHome') || null,
                 requestTimeoutMs: current.get('requestTimeoutMs'),
                 templateArguments: current.get('templateArguments'),
             },
@@ -252,9 +255,14 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         await context.activate(md5);
         updateStatus();
     };
+    const failureHost: FailureHost = {
+        call,
+        log,
+        restart: async () => { startup = resolveAndStart(); await startup; },
+    };
     const register = (name: string, action: (resource?: unknown, extra?: unknown) => Promise<void>): void => {
         extension.subscriptions.push(vscode.commands.registerCommand(`ghidraLsp.${name}`, async (resource?: unknown, extra?: unknown) => {
-            try { await action(resource, extra); } catch (error) { log(error); void vscode.window.showErrorMessage(formatFriendlyError(error)); }
+            try { await action(resource, extra); } catch (error) { log(error); void reportFailure(failureHost, error); }
         }));
     };
     let activeJobCounter = 0;
@@ -334,7 +342,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         }).catch(error => {
             log(error);
             sessionsView.refresh();
-            void vscode.window.showErrorMessage(`${title}: ${formatFriendlyError(error)}`);
+            void reportFailure(failureHost, error, `${title}: `);
         });
     }
 
@@ -344,7 +352,10 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
             await new Promise<void>(resolve => setTimeout(resolve, 500));
             operation = await call<AnalysisOperation>('ghidra.pollOpenBinary', { token: operation.token });
         }
-        if (operation.state === 'failed') { throw new Error(operation.error || 'Ghidra analysis failed'); }
+        if (operation.state === 'failed') {
+            const message = operation.error || 'Ghidra analysis failed';
+            throw operation.diagnosis ? new DiagnosedError(message, operation.diagnosis) : new Error(message);
+        }
         report(operation);
         return operation;
     }
@@ -412,12 +423,14 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         })), { placeHolder: 'Select a ready Ghidra session' });
         if (choice) { await context.activate(choice.md5, choice.label); await browser.open(choice.md5, choice.label); }
     });
+    // Tree views can pass the selected session node to title actions; it is not an open target.
+    const openTarget = (resource: unknown): unknown => resource instanceof SessionNode ? undefined : resource;
     register('openBinary', async (resource, extra) => {
-        const resolved = await resolveOpenInput(resource, extra, false);
+        const resolved = await resolveOpenInput(openTarget(resource), extra, false);
         if (resolved) { await openProgram(resolved.target, resolved.name, resolved.originalPath, resolved.interactive); }
     });
     register('openBinaryWithOptions', async (resource, extra) => {
-        const resolved = await resolveOpenInput(resource, extra, true);
+        const resolved = await resolveOpenInput(openTarget(resource), extra, true);
         if (resolved) { await openProgram(resolved.target, resolved.name, resolved.originalPath, true); }
     });
     register('openRecent', async resource => {
@@ -469,7 +482,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         finally { await renames.refresh(md5); }
         await browser.refresh(md5);
     });
-    register('closeSession', async resource => {
+    register('closeSession', async (resource, extra) => {
         const md5 = context.require(resource);
         await renames.assertClean(md5);
         await typeFiles.closeEditors(md5);
@@ -494,7 +507,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
                 if (tabs.length && !await vscode.window.tabGroups.close(tabs)) { throw new Error('Closing the program was cancelled; its analysis session is still open'); }
             }
             await settleRequests(md5);
-            await call('ghidra.closeSession', { md5 });
+            await call(extra === 'delete' ? 'ghidra.deleteSession' : 'ghidra.closeSession', { md5 });
             memory.close(md5);
             references.close(md5);
             stringFiles.close(md5);
@@ -551,6 +564,7 @@ export async function activate(extension: vscode.ExtensionContext): Promise<void
         await browser.open(md5, label);
         sessionsView.refresh();
     });
+    register('deleteSession', resource => deleteSession({ call, context, sessionsView }, resource));
     register('openRecentItem', async resource => {
         let md5: string | undefined;
         if (typeof resource === 'string') {
