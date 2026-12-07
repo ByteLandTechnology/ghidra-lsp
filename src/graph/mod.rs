@@ -27,7 +27,7 @@ pub(super) struct BatchRequest {
   pub(super) domain: &'static str,
   /// Backend operation name inside `domain`.
   pub(super) operation: &'static str,
-  /// Full `domain.operation` method name sent to `batch.execute`.
+  /// Full `domain.operation` method name sent to the read batch.
   pub(super) method: &'static str,
   /// JSON argument object for the operation.
   pub(super) params: Value,
@@ -115,7 +115,7 @@ async fn execute_single_request(
   }
 }
 
-/// Executes many read requests via `batch.execute` with direct fallback for failures or partial pages.
+/// Executes many read requests via `McpBackend::batch_query` with single-call fallback on failure.
 pub(super) async fn batch_query(
   backend: &McpBackend,
   md5: &str,
@@ -147,9 +147,7 @@ pub(super) async fn batch_query(
       .collect();
     let mut fallback: Vec<&BatchRequest> = Vec::new();
     match backend
-      .call(
-        "batch",
-        "execute",
+      .batch_query(
         Some(md5),
         json!({ "transaction_mode": "per_item", "items": batch_items }),
       )

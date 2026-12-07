@@ -158,9 +158,7 @@ pub(crate) async fn listing_window(
 
     let range = json!({ "start": first_addr, "end": last_addr });
     let overlay_res = backend
-      .call(
-        "batch",
-        "execute",
+      .batch_query(
         Some(&meta.md5),
         json!({
           "transaction_mode": "per_item",
@@ -280,9 +278,7 @@ pub(crate) async fn listing_window(
     let mut outgoing_refs: HashMap<String, Vec<Value>> = HashMap::new();
     if !ref_requests.is_empty() {
       let ref_res = backend
-        .call(
-          "batch",
-          "execute",
+        .batch_query(
           Some(&meta.md5),
           json!({
             "transaction_mode": "per_item",

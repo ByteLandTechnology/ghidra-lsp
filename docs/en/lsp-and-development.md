@@ -104,7 +104,7 @@ All 49 commands declared in `COMMANDS` (`src/server/mod.rs`) and dispatched acro
 | `ghidra.typeDocument` | `{"md5?", "path"}` | Render `.ghidra-type` JSONC document, read-only state, `original` snapshot, and `model` |
 | `ghidra.validateTypeDocument` | `{"text", "original"}` | Validate edited JSONC draft and return UTF-16 `range` diagnostics |
 | `ghidra.saveTypeDocument` | `{"md5?", "path", "text", "original"}` | Check conflicts, write `data_type` mutation, persist project, refresh functions, and read back normalized JSONC |
-| `ghidra.query` | `{"md5?", "domain", "operation", "params?"}` | Policy-checked read-only MCP query (`READ` allowlist in `src/workbench.rs`) |
+| `ghidra.query` | `{"md5?", "domain", "operation", "params?"}` | Policy-checked read-only MCP query (`READ` allowlist or read-only `batch.query` with `batch.execute` fallback in `src/workbench.rs`) |
 | `ghidra.mutate` | `{"md5?", "domain", "operation", "params?"}` | Policy-checked MCP write (`WRITE` allowlist or `batch.execute` with `all_or_none`), persist, and refresh |
 
 ## Repository layout and module architecture

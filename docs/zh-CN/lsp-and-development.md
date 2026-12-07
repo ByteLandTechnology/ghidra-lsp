@@ -108,7 +108,7 @@
 | `ghidra.typeDocument` | `{"md5?", "path"}` | 渲染 `.ghidra-type` JSONC 文本、只读状态、`original` 快照与 `model` |
 | `ghidra.validateTypeDocument` | `{"text", "original"}` | 校验编辑中的 JSONC 草稿并返回精确到 UTF-16 `range` 的诊断结果 |
 | `ghidra.saveTypeDocument` | `{"md5?", "path", "text", "original"}` | 检测冲突、执行 `data_type` 写入、保存项目、刷新函数并回读归一化 JSONC |
-| `ghidra.query` | `{"md5?", "domain", "operation", "params?"}` | 经 `src/workbench.rs` `READ` 白名单校验的受控只读 MCP 查询 |
+| `ghidra.query` | `{"md5?", "domain", "operation", "params?"}` | 经 `src/workbench.rs` `READ` 白名单或只读 `batch.query`（含 `batch.execute` 回退）校验的受控只读 MCP 查询 |
 | `ghidra.mutate` | `{"md5?", "domain", "operation", "params?"}` | 经 `WRITE` 白名单或 `all_or_none` 批处理校验的受控写操作、持久化与刷新 |
 
 ---
