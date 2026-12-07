@@ -34,6 +34,7 @@ use tower_lsp_server::ls_types::{
 use tower_lsp_server::{Client, jsonrpc};
 
 use crate::backend::{Config, McpBackend};
+use crate::diagnose::{self, Diagnosis};
 use crate::document::{canonical_virtual_uri, data_type_name, position};
 use crate::engine::{Engine, EngineState, Refresh};
 use crate::workbench;
@@ -82,6 +83,7 @@ const COMMANDS: &[&str] = &[
   "ghidra.typeAtPosition",
   "ghidra.binaryInterface",
   "ghidra.closeSession",
+  "ghidra.deleteSession",
   "ghidra.checkpoints",
   "ghidra.createCheckpoint",
   "ghidra.restoreCheckpoint",
@@ -89,6 +91,7 @@ const COMMANDS: &[&str] = &[
   "ghidra.reanalyze",
   "ghidra.cancelJob",
   "ghidra.configure",
+  "ghidra.applyFix",
 ];
 
 /// Custom LSP notification emitted when cached backend views change for a session.
@@ -119,6 +122,8 @@ struct OpenProgress {
   job_id: Option<String>,
   /// Terminal error text recorded when the operation fails.
   error: Option<String>,
+  /// Named cause and repair of the failure, when the logs show one.
+  diagnosis: Option<Diagnosis>,
   /// Optional human-readable progress text from the backend job.
   detail: Option<String>,
   /// Optional completion percentage from `0.0` to `100.0`.
@@ -147,6 +152,7 @@ impl OpenProgress {
       "phase": self.phase,
       "jobId": self.job_id,
       "error": self.error,
+      "diagnosis": self.diagnosis.as_ref().map(Diagnosis::value),
       "detail": self.detail,
       "percentage": self.percentage,
       "analyzed": self.analysis.analyzed,
@@ -375,7 +381,11 @@ impl Server {
       let job = state.get("job").unwrap_or(&state);
       match job.get("status").and_then(Value::as_str) {
         Some("completed") => return Ok(()),
-        Some("failed" | "cancelled") => bail!("Ghidra job failed: {}", job_error_text(job)),
+        Some("failed" | "cancelled") => {
+          let md5 = job.get("md5").and_then(Value::as_str).unwrap_or_default();
+          let diagnosis = diagnose::classify_open_failure(md5, &job_error_text(job)).await;
+          return Err(anyhow::Error::new(diagnosis));
+        }
         _ => {}
       }
       ensure!(
@@ -667,6 +677,15 @@ pub(super) fn job_error_text(job: &Value) -> String {
     .map(str::trim)
     .filter(|text| !text.is_empty())
     .map_or_else(|| job.to_string(), str::to_owned)
+}
+
+/// Converts a command error into a JSON-RPC error that carries its [`Diagnosis`] as `data`.
+fn command_error(error: anyhow::Error) -> jsonrpc::Error {
+  let mut converted = rpc(format!("{error:#}"));
+  if let Some(diagnosis) = error.downcast_ref::<Diagnosis>() {
+    converted.data = Some(json!({"diagnosis": diagnosis.value()}));
+  }
+  converted
 }
 
 /// Converts any displayable error into a JSON-RPC `INVALID_PARAMS` error.

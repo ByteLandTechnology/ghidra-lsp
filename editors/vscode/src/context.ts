@@ -147,6 +147,11 @@ export class ProgramContext implements vscode.Disposable {
         }
         await this.persist();
     }
+    /** Remove `md5` from the saved recent programs so it no longer appears in Sessions. */
+    async forget(md5: string): Promise<void> {
+        this.programs.delete(md5.toLowerCase());
+        await this.persist();
+    }
     /** Save recent programs and current MD5 to workspace memento storage. */
     private async persist(): Promise<void> {
         await this.state.update('ghidra.recentPrograms', this.recent.slice(0, 30));
