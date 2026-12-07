@@ -2,7 +2,7 @@
   "name": "ghidra-lsp",
   "displayName": "Ghidra LSP",
   "description": "Live Ghidra decompilation, disassembly, graphs, and reverse engineering in VS Code",
-  "version": "0.9.0",
+  "version": "0.11.0",
   "publisher": "byteland-app",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -156,6 +156,10 @@
       {
         "command": "ghidraLsp.openRecentItem",
         "title": "Ghidra: Reopen Session"
+      },
+      {
+        "command": "ghidraLsp.deleteSession",
+        "title": "Ghidra: Delete Session"
       },
       {
         "command": "ghidraLsp.refreshSessions",
@@ -962,6 +966,11 @@
           "command": "ghidraLsp.closeSession",
           "when": "viewItem == ghidra.session || viewItem == ghidra.activeSession || viewItem == ghidra.sessionTask || viewItem == ghidra.activeSessionTask",
           "group": "ghidra@2"
+        },
+        {
+          "command": "ghidraLsp.deleteSession",
+          "when": "viewItem == ghidra.session || viewItem == ghidra.activeSession || viewItem == ghidra.recentItem",
+          "group": "ghidra@3"
         },
         {
           "command": "ghidraLsp.cancelAnalysis",
